@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "cue_envelope.schema.json",
   "title": "cue.json (実行計画書) — cue-envelope-2",
-  "description": "② 方策 → ③ レンダラ・④ ルール評価。書く人: A。中身 (cue_sheet) の形式は cue_sheet.schema.json (version 1.0) を正とする。docs/data_model.md §3",
+  "description": "② 方策 → ③ レンダラ・④ ルール評価。書く人: A。中身 (cue_sheet) は cue_sheet.schema.json (version 1.0)。docs/data_model.md §3",
   "type": "object",
   "required": [
     "schema_version",
@@ -50,15 +50,8 @@
       "minLength": 1
     },
     "cue_sheet": {
-      "description": "キューシート本体。ここでは外側の項目だけを確かめ、細部は cue_sheet.schema.json で検証する",
-      "type": "object",
-      "required": ["version", "concept", "global", "sections"],
-      "properties": {
-        "version": {"const": "1.0"},
-        "concept": {"type": "string"},
-        "global": {"type": "object"},
-        "sections": {"type": "array"}
-      }
+      "description": "キューシート本体 (version 1.0)",
+      "$ref": "cue_sheet.schema.json"
     }
   }
 }

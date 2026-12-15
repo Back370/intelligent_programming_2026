@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS = ROOT / "schemas"
@@ -12,6 +13,7 @@ EXAMPLES = ROOT / "examples"
 
 # サンプル → それを検証するスキーマ。サンプルを足したらここにも足す
 EXAMPLE_TO_SCHEMA = {
+    "cue_sheet_example.json": "cue_sheet.schema.json",
     "cue_envelope_example.json": "cue_envelope.schema.json",
     "log_example.json": "log.schema.json",
 }
@@ -22,12 +24,19 @@ def load(path: Path) -> dict:
 
 
 def validator(schema_name: str) -> Draft202012Validator:
-    return Draft202012Validator(load(SCHEMAS / schema_name))
+    # スキーマどうしの参照 (例: cue_envelope → cue_sheet) を $id で解決する
+    registry = Registry().with_resources(
+        (schema["$id"], Resource.from_contents(schema))
+        for schema in map(load, SCHEMAS.glob("*.schema.json"))
+    )
+    return Draft202012Validator(load(SCHEMAS / schema_name), registry=registry)
 
 
 @pytest.mark.parametrize("path", sorted(SCHEMAS.glob("*.json")), ids=lambda p: p.name)
 def test_schema_is_valid(path):
-    Draft202012Validator.check_schema(load(path))
+    schema = load(path)
+    Draft202012Validator.check_schema(schema)
+    assert schema["$id"] == path.name
 
 
 @pytest.mark.parametrize("example, schema", EXAMPLE_TO_SCHEMA.items())
