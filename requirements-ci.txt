@@ -1,0 +1,6 @@
+# CI で使うもの (軽いテストだけ)。重いライブラリは requirements.txt にだけ書く (docs/ci_lint.md §4)
+ruff>=0.8
+pytest>=8
+jsonschema>=4.21
+numpy>=1.26
+gymnasium>=0.29

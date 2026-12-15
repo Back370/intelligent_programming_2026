@@ -1,0 +1,22 @@
+[project]
+name = "auto-vj"
+version = "0.1.0"
+description = "音楽に合わせて VJ 映像を自動で選び・加工し、M5GO に流すシステム"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+  "slow: 結合テスト・映像を作るテスト (CI では動かさない)",
+  "llm: LLM を呼ぶテスト (CI では動かさない)",
+  "device: M5GO 実機が必要なテスト (CI では動かさない)",
+]
+addopts = "-m 'not slow and not llm and not device'"
