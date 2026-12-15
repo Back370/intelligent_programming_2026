@@ -1,0 +1,15 @@
+{
+  "schema_version": "log-3",
+  "ts": "2026-12-14T15:30:12+09:00",
+  "run_id": "20261214-153012-a1b2",
+  "song_id": "3f2a9c1b7d4e",
+  "phase": "rollout",
+  "episode": 10342,
+  "planner": "rl",
+  "policy": {"version": "ppo-v1", "checkpoint": "200k"},
+  "scoring_version": "w-v2",
+  "judge_version": "judge-v1",
+  "catalog_version": "cat-v1",
+  "cue_sheet": {"version": "1.0", "concept": "...", "global": {}, "sections": []},
+  "score": {"schema_version": "score-2", "total": 0.924}
+}

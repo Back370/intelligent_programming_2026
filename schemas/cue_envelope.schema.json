@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cue_envelope.schema.json",
+  "title": "cue.json (実行計画書) — cue-envelope-2",
+  "description": "② 方策 → ③ レンダラ・④ ルール評価。書く人: A。中身 (cue_sheet) の形式は cue_sheet.schema.json (version 1.0) を正とする。docs/data_model.md §3",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "song_id",
+    "run_id",
+    "planner",
+    "policy",
+    "catalog_version",
+    "cue_sheet"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "cue-envelope-2"},
+    "song_id": {
+      "description": "音声ファイルの SHA-1 の先頭 12 文字",
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "run_id": {
+      "description": "YYYYMMDD-HHMMSS-<16 進 4 桁>",
+      "type": "string",
+      "pattern": "^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"
+    },
+    "planner": {
+      "description": "rl / random / rule (比較実験の基準)",
+      "enum": ["rl", "random", "rule"]
+    },
+    "policy": {
+      "description": "方策の種類と版。random / rule のときは algo に方策名を書く",
+      "type": "object",
+      "required": ["algo", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "algo": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1},
+        "checkpoint": {
+          "description": "学習の途中保存の名前 (例: 200k)。学習しない方策では null",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "catalog_version": {
+      "description": "使った素材カタログの版 (例: cat-v1)",
+      "type": "string",
+      "minLength": 1
+    },
+    "cue_sheet": {
+      "description": "キューシート本体。ここでは外側の項目だけを確かめ、細部は cue_sheet.schema.json で検証する",
+      "type": "object",
+      "required": ["version", "concept", "global", "sections"],
+      "properties": {
+        "version": {"const": "1.0"},
+        "concept": {"type": "string"},
+        "global": {"type": "object"},
+        "sections": {"type": "array"}
+      }
+    }
+  }
+}
