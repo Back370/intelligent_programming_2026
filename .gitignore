@@ -1,1 +1,24 @@
+# 素材
 /dataset
+# 解析結果・実行ごとの出力
+/data
+# 学習ログ
+/logs
+# 学習済みの方策・報酬モデル
+/models
+# 日報
+/daily_report*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# API キー
+.env
+
+# OS
+.DS_Store
