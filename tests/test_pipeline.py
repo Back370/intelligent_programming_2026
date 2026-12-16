@@ -1,10 +1,12 @@
 import hashlib
+import json
 import re
 from datetime import datetime
 
 import pytest
 
 from src import pipeline
+from tests.policy.conftest import CLIPS, make_brief, make_section
 
 
 def test_song_id_is_first_12_chars_of_sha1(tmp_path):
@@ -28,3 +30,18 @@ def test_run_rejects_unknown_planner(tmp_path):
 
     with pytest.raises(ValueError):
         pipeline.run(audio, planner="llm", data_dir=tmp_path / "data")
+
+
+def test_plan_writes_cue_json(tmp_path):
+    brief = make_brief(
+        [make_section("s0", "intro", 0, 7, 0.2), make_section("s1", "drop", 8, 15, 0.9)]
+    )
+    brief_path, catalog_path = tmp_path / "brief.json", tmp_path / "clip_catalog.json"
+    brief_path.write_text(json.dumps(brief), encoding="utf-8")
+    catalog_path.write_text(json.dumps(CLIPS), encoding="utf-8")
+    run_dir = tmp_path / "20261214-153012-a1b2"
+
+    cue_path = pipeline.plan(brief_path, catalog_path, run_dir, "rule")
+
+    doc = json.loads(cue_path.read_text(encoding="utf-8"))
+    assert (doc["schema_version"], doc["planner"]) == ("cue-envelope-2", "rule")
