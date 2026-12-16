@@ -142,7 +142,7 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 
 ## 5. Conflict 回避ルール (運用)
 
-ブランチ戦略は **`main` ← `develop` ← `feat/*`** の 3 層にする (現在は `main` と `endo` のみ。PLAT-01 で `develop` を作る)。
+ブランチ戦略は **`main` ← `develop` ← `feat/*`** の 3 層にする (`develop` は PLAT-01 (#2) で作成済み)。
 
 1. **ブランチ命名**: `feat/<a|b|c>/<担当フォルダ>/<topic>` 例: `feat/c/player/jpeg-sender`
    - 修正は `fix/...`、ドキュメントは `docs/...`
@@ -193,6 +193,7 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 | # | 段階 | 内容 | Owner | merge 日 | PR |
 |---|---|---|---|---|---|
 | 0 | bootstrap | README / .gitignore | — | 2026-12-14 | (initial commit) |
+| 1 | 第0段階 | PLAT-01 リポジトリの骨格・CI / PLAT-02 の A 担当分 (cue_sheet / cue_envelope / log のスキーマ、validate_cue.py) | A | 2026-12-15 | #2 |
 
 ---
 
@@ -205,8 +206,8 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 
 | # | タイトル | Owner | Blocked by | Blocks | 状態 |
 |---|---|---|---|---|---|
-| PLAT-01 | リポジトリの骨格 + `develop` ブランチ + 既存ファイルの取り込み | A (+B) | — | 全部 | 未着手 |
-| PLAT-02 | `schemas/` に brief / curves / cue-envelope / score / log / catalog を置いて凍結 | 全員 (A リード) | PLAT-01 | 第1段階すべて | 未着手 |
+| PLAT-01 | リポジトリの骨格 + `develop` ブランチ + 既存ファイルの取り込み | A (+B) | — | 全部 | 完了 (#2)。B の既存ファイルの取り込みは EXT-01 / EVL-01 で行う |
+| PLAT-02 | `schemas/` に brief / curves / cue-envelope / score / log / catalog を置いて凍結 | 全員 (A リード) | PLAT-01 | 第1段階すべて | A 担当分 (cue_sheet / cue_envelope / log) は完了 (#2)。brief / curves / score / catalog は未着手 |
 | PLAT-03 | frame-1 と PC ↔ M5GO の通信方式の合意 | B + C | M5-02, M5-03 の初回測定 | RND-01, M5-05 | 未着手 |
 
 ### 9.2 第1段階
@@ -215,7 +216,7 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 
 | # | タイトル | Owner | Blocked by | Blocks | 状態 |
 |---|---|---|---|---|---|
-| POL-01 | gymnasium 環境 (1 エピソード = 1 曲、1 ステップ = 4 小節、観測・MultiDiscrete 行動・行動マスク) | A | PLAT-02 | POL-02, POL-03 | 未着手 |
+| POL-01 | gymnasium 環境 (1 エピソード = 1 曲、1 ステップ = 4 小節、観測・MultiDiscrete 行動・行動マスク) | A | PLAT-02 | POL-02, POL-03 | レビュー中 |
 | POL-02 | ランダム方策・ルールベース方策で cue-envelope-2 を出力 (`concept` / `intent` は定型文で埋める) | A | POL-01 | RND-01 の結合, EXP-01 | 未着手 |
 
 #### 抽出・素材・レンダラ (B)
