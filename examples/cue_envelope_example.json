@@ -1,0 +1,380 @@
+{
+  "schema_version": "cue-envelope-2",
+  "song_id": "3f2a9c1b7d4e",
+  "run_id": "20261214-153012-a1b2",
+  "planner": "rl",
+  "policy": {
+    "algo": "MaskablePPO",
+    "version": "ppo-v1",
+    "checkpoint": "200k"
+  },
+  "catalog_version": "cat-v1",
+  "cue_sheet": {
+    "version": "1.0",
+    "concept": "intro：静かな立ち上がり → build：だんだん高まる → drop：最大エネルギー → break：ひと休み → outro：静かに終わる",
+    "global": {
+      "fps": 30,
+      "bpm": 128.04,
+      "bar_sec": 1.874,
+      "n_bars": 49
+    },
+    "sections": [
+      {
+        "id": "s0",
+        "label": "intro",
+        "bars": [
+          0,
+          7
+        ],
+        "intent": "intro：静かな立ち上がり",
+        "candidates": [
+          "kaleido_slow_01",
+          "particles_drift_01",
+          "circle_pulse_01",
+          "geometric_grid_01",
+          "tunnel_accel_01",
+          "kaleido_slow_02"
+        ],
+        "cues": [
+          {
+            "bar": 0,
+            "n_bars": 4,
+            "clip": "kaleido_slow_01",
+            "speed": 0.5,
+            "effect_preset": "slow_hue",
+            "effects": [
+              {
+                "type": "hue_shift",
+                "driver": "rms",
+                "amount": 0.2
+              }
+            ],
+            "transition": {
+              "type": "none",
+              "beats": 0
+            }
+          },
+          {
+            "bar": 4,
+            "n_bars": 4,
+            "clip": "particles_drift_01",
+            "speed": 0.5,
+            "effect_preset": "kick_pulse",
+            "effects": [
+              {
+                "type": "brightness",
+                "driver": "kick",
+                "amount": 0.4
+              }
+            ],
+            "transition": {
+              "type": "crossfade",
+              "beats": 2
+            }
+          }
+        ]
+      },
+      {
+        "id": "s1",
+        "label": "build",
+        "bars": [
+          8,
+          15
+        ],
+        "intent": "build：だんだん高まる",
+        "candidates": [
+          "kaleido_slow_01",
+          "particles_drift_01",
+          "circle_pulse_01",
+          "geometric_grid_01",
+          "tunnel_accel_01",
+          "kaleido_slow_02"
+        ],
+        "cues": [
+          {
+            "bar": 8,
+            "n_bars": 4,
+            "clip": "tunnel_accel_01",
+            "speed": 1,
+            "effect_preset": "build_zoom",
+            "effects": [
+              {
+                "type": "zoom",
+                "driver": "beat_phase",
+                "amount": 0.3
+              },
+              {
+                "type": "brightness",
+                "driver": "kick",
+                "amount": 0.3
+              }
+            ],
+            "transition": {
+              "type": "wipe",
+              "beats": 1
+            }
+          },
+          {
+            "bar": 12,
+            "n_bars": 4,
+            "clip": "tunnel_accel_01",
+            "speed": 2,
+            "effect_preset": "build_zoom",
+            "effects": [
+              {
+                "type": "zoom",
+                "driver": "beat_phase",
+                "amount": 0.3
+              },
+              {
+                "type": "brightness",
+                "driver": "kick",
+                "amount": 0.3
+              }
+            ],
+            "transition": {
+              "type": "none",
+              "beats": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "s2",
+        "label": "drop",
+        "bars": [
+          16,
+          31
+        ],
+        "intent": "drop：最大エネルギー",
+        "candidates": [
+          "laser_sweep_01",
+          "strobe_hit_01",
+          "glitch_burst_01",
+          "tunnel_accel_01",
+          "geometric_grid_01",
+          "laser_sweep_02"
+        ],
+        "cues": [
+          {
+            "bar": 16,
+            "n_bars": 4,
+            "clip": "laser_sweep_01",
+            "speed": 1,
+            "effect_preset": "drop_full",
+            "effects": [
+              {
+                "type": "brightness",
+                "driver": "kick",
+                "amount": 0.6
+              },
+              {
+                "type": "zoom",
+                "driver": "kick",
+                "amount": 0.3
+              },
+              {
+                "type": "rgb_shift",
+                "driver": "high",
+                "amount": 0.4
+              }
+            ],
+            "transition": {
+              "type": "cut",
+              "beats": 0
+            }
+          },
+          {
+            "bar": 20,
+            "n_bars": 4,
+            "clip": "strobe_hit_01",
+            "speed": 1,
+            "effect_preset": "snare_strobe",
+            "effects": [
+              {
+                "type": "strobe",
+                "driver": "snare",
+                "amount": 0.5
+              },
+              {
+                "type": "rgb_shift",
+                "driver": "high",
+                "amount": 0.3
+              }
+            ],
+            "transition": {
+              "type": "glitch",
+              "beats": 1
+            }
+          },
+          {
+            "bar": 24,
+            "n_bars": 4,
+            "clip": "laser_sweep_01",
+            "speed": 2,
+            "effect_preset": "drop_full",
+            "effects": [
+              {
+                "type": "brightness",
+                "driver": "kick",
+                "amount": 0.6
+              },
+              {
+                "type": "zoom",
+                "driver": "kick",
+                "amount": 0.3
+              },
+              {
+                "type": "rgb_shift",
+                "driver": "high",
+                "amount": 0.4
+              }
+            ],
+            "transition": {
+              "type": "cut",
+              "beats": 0
+            }
+          },
+          {
+            "bar": 28,
+            "n_bars": 4,
+            "clip": "glitch_burst_01",
+            "speed": 1,
+            "effect_preset": "drop_full",
+            "effects": [
+              {
+                "type": "brightness",
+                "driver": "kick",
+                "amount": 0.6
+              },
+              {
+                "type": "zoom",
+                "driver": "kick",
+                "amount": 0.3
+              },
+              {
+                "type": "rgb_shift",
+                "driver": "high",
+                "amount": 0.4
+              }
+            ],
+            "transition": {
+              "type": "cut",
+              "beats": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "s3",
+        "label": "break",
+        "bars": [
+          32,
+          39
+        ],
+        "intent": "break：ひと休み",
+        "candidates": [
+          "kaleido_slow_01",
+          "particles_drift_01",
+          "circle_pulse_01",
+          "geometric_grid_01",
+          "tunnel_accel_01",
+          "kaleido_slow_02"
+        ],
+        "cues": [
+          {
+            "bar": 32,
+            "n_bars": 4,
+            "clip": "kaleido_slow_02",
+            "speed": 0.5,
+            "effect_preset": "slow_hue",
+            "effects": [
+              {
+                "type": "hue_shift",
+                "driver": "rms",
+                "amount": 0.2
+              }
+            ],
+            "transition": {
+              "type": "crossfade",
+              "beats": 4
+            }
+          },
+          {
+            "bar": 36,
+            "n_bars": 4,
+            "clip": "kaleido_slow_02",
+            "speed": 0.25,
+            "effect_preset": "plain",
+            "effects": [],
+            "transition": {
+              "type": "none",
+              "beats": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "s4",
+        "label": "outro",
+        "bars": [
+          40,
+          48
+        ],
+        "intent": "outro：静かに終わる",
+        "candidates": [
+          "kaleido_slow_01",
+          "particles_drift_01",
+          "circle_pulse_01",
+          "geometric_grid_01",
+          "tunnel_accel_01",
+          "kaleido_slow_02"
+        ],
+        "cues": [
+          {
+            "bar": 40,
+            "n_bars": 4,
+            "clip": "particles_drift_01",
+            "speed": 0.5,
+            "effect_preset": "slow_hue",
+            "effects": [
+              {
+                "type": "hue_shift",
+                "driver": "rms",
+                "amount": 0.2
+              }
+            ],
+            "transition": {
+              "type": "crossfade",
+              "beats": 2
+            }
+          },
+          {
+            "bar": 44,
+            "n_bars": 4,
+            "clip": "particles_drift_01",
+            "speed": 0.5,
+            "effect_preset": "plain",
+            "effects": [],
+            "transition": {
+              "type": "none",
+              "beats": 0
+            }
+          },
+          {
+            "bar": 48,
+            "n_bars": 1,
+            "clip": "particles_drift_01",
+            "speed": 0.25,
+            "effect_preset": "plain",
+            "effects": [],
+            "transition": {
+              "type": "none",
+              "beats": 0
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

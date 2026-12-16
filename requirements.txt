@@ -1,0 +1,15 @@
+# ローカルで使うもの全部。追加は Issue で予告し、A が PR でまとめる (docs/task_split.md §2)
+# 追記は末尾に足す (append-only)。A が週 1 回整理する
+-r requirements-ci.txt
+
+# ① 抽出 (B)
+librosa
+allin1
+
+# ② 方策 (A)
+sb3-contrib
+torch
+
+# ③ レンダラ・④ ルール評価 (B)
+opencv-python
+pillow

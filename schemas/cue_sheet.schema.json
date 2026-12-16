@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cue_sheet.schema.json",
+  "title": "キューシート — version 1.0",
+  "description": "② 方策 → ③ レンダラ・④ ルール評価。書く人: A。cue.json (cue-envelope-2) の cue_sheet に入る。1 件の cue が強化学習の 1 ステップ (1 フレーズ = 4 小節) に当たる。項目の形はここで、区間や素材とのつじつまは src/policy/validate_cue.py で確かめる。docs/data_model.md §3.1",
+  "type": "object",
+  "required": ["version", "concept", "global", "sections"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": "1.0"},
+    "concept": {
+      "description": "曲全体の演出の方針。方策は文章を書けないので、区間の種類とエネルギーから定型文で埋める",
+      "type": "string"
+    },
+    "global": {"$ref": "#/$defs/global"},
+    "sections": {
+      "description": "brief.json の sections と同じ順・同じ区切り",
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/section"}
+    }
+  },
+  "$defs": {
+    "global": {
+      "description": "曲全体の値。brief.json から写す",
+      "type": "object",
+      "required": ["fps", "bpm", "bar_sec", "n_bars"],
+      "additionalProperties": false,
+      "properties": {
+        "fps": {"const": 30},
+        "bpm": {"type": "number", "exclusiveMinimum": 0},
+        "bar_sec": {"description": "1 小節の秒数", "type": "number", "exclusiveMinimum": 0},
+        "n_bars": {"description": "曲の小節数", "type": "integer", "minimum": 1}
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": ["id", "label", "bars", "intent", "candidates", "cues"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"description": "brief.json の区間の id (例: s0)", "type": "string"},
+        "label": {"enum": ["intro", "build", "drop", "break", "verse", "outro"]},
+        "bars": {
+          "description": "[開始, 終了] (両端を含む小節番号)",
+          "type": "array",
+          "prefixItems": [
+            {"type": "integer", "minimum": 0},
+            {"type": "integer", "minimum": 0}
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "intent": {
+          "description": "区間の狙い。定型文 (例: 「drop：最大エネルギー」)",
+          "type": "string"
+        },
+        "candidates": {
+          "description": "この区間で選べる素材の id (clip_catalog.json の id)。行動の「素材」はこの並びの番号",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "cues": {
+          "description": "区間の頭から隙間なく並べる。1 件 = 1 フレーズ (4 小節)。区間の終わりで 4 小節に満たなければ短くてよい",
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/cue"}
+        }
+      }
+    },
+    "cue": {
+      "type": "object",
+      "required": ["bar", "n_bars", "clip", "speed", "effect_preset", "effects", "transition"],
+      "additionalProperties": false,
+      "properties": {
+        "bar": {"description": "始まりの小節番号 (切替は必ず小節の頭)", "type": "integer", "minimum": 0},
+        "n_bars": {"description": "続く小節数", "type": "integer", "minimum": 1},
+        "clip": {"description": "素材の id。candidates のどれか", "type": "string", "minLength": 1},
+        "speed": {
+          "description": "素材の再生速度。素材の想定 BPM を曲の BPM に合わせたうえでの倍率",
+          "enum": [0.25, 0.5, 1, 2]
+        },
+        "effect_preset": {
+          "description": "効果プリセットの名前 (方策が選ぶ 10 種類のどれか)。レンダラは effects を見て描く",
+          "type": "string",
+          "minLength": 1
+        },
+        "effects": {
+          "description": "effect_preset を展開した中身。空なら加工なし",
+          "type": "array",
+          "items": {"$ref": "#/$defs/effect"}
+        },
+        "transition": {"$ref": "#/$defs/transition"}
+      }
+    },
+    "effect": {
+      "description": "音に合わせた加工 1 つ (RND-02)。driver の値 (curves.json) × amount で強さが決まる",
+      "type": "object",
+      "required": ["type", "driver", "amount"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "brightness: 明るさ / zoom: 拡大率 / rgb_shift: 色ずらし / hue_shift: 色相の回転 / strobe: 明滅",
+          "enum": ["brightness", "zoom", "rgb_shift", "hue_shift", "strobe"]
+        },
+        "driver": {
+          "description": "curves.json のどの値に反応させるか",
+          "enum": ["kick", "snare", "hihat", "low", "mid", "high", "rms", "beat_phase"]
+        },
+        "amount": {"description": "効きの強さ 0〜1", "type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "transition": {
+      "description": "この cue に入るときの切替方。none は前の cue と同じ素材を続けるとき (と曲の最初の cue) だけに使う",
+      "type": "object",
+      "required": ["type", "beats"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["none", "cut", "crossfade", "wipe", "glitch"]},
+        "beats": {
+          "description": "切替にかける拍数。cue の頭から数える。none と cut は 0",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"enum": ["none", "cut"]}}},
+          "then": {"properties": {"beats": {"const": 0}}},
+          "else": {"properties": {"beats": {"minimum": 1}}}
+        }
+      ]
+    }
+  }
+}

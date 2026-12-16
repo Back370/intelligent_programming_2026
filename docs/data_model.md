@@ -102,6 +102,53 @@ extract_params.py で出力する。曲の区間表。
 | `planner` | `rl` / `random` / `rule` (比較実験の基準) |
 | `policy` | 方策の種類と版。`random` / `rule` のときは `algo` に方策名を書く |
 
+### 3.1 cue_sheet の中身 (version `1.0`)
+
+スキーマは `schemas/cue_sheet.schema.json`、手書きの例は `examples/cue_sheet_example.json`。
+`cues[]` の 1 件が強化学習の 1 ステップ (1 フレーズ = 4 小節) に当たり、行動 (素材 × 速さ × 効果プリセット × 切替方) をそのまま書く。
+
+```json
+{
+  "version": "1.0",
+  "concept": "intro：静かな立ち上がり → build：だんだん高まる → drop：最大エネルギー → ...",
+  "global": {"fps": 30, "bpm": 128.04, "bar_sec": 1.874, "n_bars": 49},
+  "sections": [
+    {"id": "s2", "label": "drop", "bars": [16, 31], "intent": "drop：最大エネルギー",
+     "candidates": ["laser_sweep_01", "strobe_hit_01", "glitch_burst_01", "tunnel_accel_01", "geometric_grid_01", "laser_sweep_02"],
+     "cues": [
+       {"bar": 16, "n_bars": 4, "clip": "laser_sweep_01", "speed": 1, "effect_preset": "drop_full",
+        "effects": [{"type": "brightness", "driver": "kick", "amount": 0.6},
+                    {"type": "zoom", "driver": "kick", "amount": 0.3},
+                    {"type": "rgb_shift", "driver": "high", "amount": 0.4}],
+        "transition": {"type": "cut", "beats": 0}}
+     ]}
+  ]
+}
+```
+
+| キー | 意味 |
+|---|---|
+| `global` | brief.json から写す曲全体の値。`fps` は 30 |
+| `sections[]` | brief.json の `sections` と同じ順・同じ区切り (`id` / `label` / `bars`) |
+| `sections[].intent` | 区間の狙い。区間の種類とエネルギーから定型文で埋める |
+| `sections[].candidates` | その区間で選べる素材の id (最大 6 本)。行動の「素材」はこの並びの番号 |
+| `cues[].bar` / `n_bars` | 始まりの小節と、続く小節数。区間の頭から隙間なく並べる。区間の終わりで 4 小節に満たなければ短くてよい |
+| `cues[].clip` | 素材の id (`candidates` のどれか) |
+| `cues[].speed` | 素材の再生速度 `0.25` / `0.5` / `1` / `2`。素材の想定 BPM を曲の BPM に合わせたうえでの倍率 |
+| `cues[].effect_preset` | 効果プリセットの名前 (方策が選ぶ 10 種類のどれか)。ログと報酬モデルの入力に使う |
+| `cues[].effects[]` | プリセットを展開した中身。**レンダラはこちらを見て描く**。`type` は `brightness` / `zoom` / `rgb_shift` / `hue_shift` / `strobe`、`driver` は curves.json の値 (§2 の 8 種類)、`amount` は 0〜1 |
+| `cues[].transition` | この cue に入るときの切替方 `{"type", "beats"}`。`type` は `cut` / `crossfade` / `wipe` / `glitch`、前の cue と同じ素材を続けるとき (と曲の最初) は `none`。`beats` は cue の頭から数えた切替の拍数で、`none` と `cut` は 0 |
+
+構成の制約は `src/policy/validate_cue.py` で検査する (門番の「構成」)。
+
+- 区間と cue は曲の頭から隙間なく並び、`n_bars` でちょうど終わる (切替は必ず小節の頭)
+- 素材は区間の `candidates` から選ぶ。素材カタログを渡すと、候補がカタログにあるかも確かめる
+- 同じ素材は最低 2 小節続ける (区間の終わりの短い cue は、前と同じ素材を `none` で続ければよい)
+
+```bash
+python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/<song_id>/brief.json --catalog catalog/clip_catalog.json
+```
+
 ---
 
 ## 4. score.json — 採点結果 (④・④' → 報酬・ログ) 🅱 + 🅰

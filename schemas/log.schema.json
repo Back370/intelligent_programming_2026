@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "log.schema.json",
+  "title": "ログ (JSONL の 1 行 = 1 エピソード) — log-3",
+  "description": "書く人: A。log-2 から human (M5GO のボタン評価) を削除した版。docs/data_model.md §5",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "ts",
+    "run_id",
+    "song_id",
+    "phase",
+    "planner",
+    "policy",
+    "scoring_version",
+    "judge_version",
+    "catalog_version",
+    "cue_sheet",
+    "score"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "log-3"},
+    "ts": {
+      "description": "記録した時刻 (タイムゾーン付きの ISO 8601)",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "run_id": {"type": "string", "pattern": "^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"},
+    "song_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "phase": {
+      "description": "rollout (学習中の試行) / eval (評価用の曲で採点) / judge (LLM の比較データ集め) / live (本番)",
+      "enum": ["rollout", "eval", "judge", "live"]
+    },
+    "episode": {
+      "description": "学習の通し番号。学習以外では省略してよい",
+      "type": "integer",
+      "minimum": 0
+    },
+    "planner": {"enum": ["rl", "random", "rule"]},
+    "policy": {
+      "type": "object",
+      "required": ["version"],
+      "properties": {
+        "algo": {"type": "string"},
+        "version": {"type": "string", "minLength": 1},
+        "checkpoint": {"type": ["string", "null"]}
+      }
+    },
+    "scoring_version": {
+      "description": "ルール評価の重みと閾値の版 (例: w-v2)",
+      "type": "string",
+      "minLength": 1
+    },
+    "judge_version": {
+      "description": "審査プロンプトとモデルの版。LLM 審査役を使わない (α = 1) ときは null",
+      "type": ["string", "null"]
+    },
+    "catalog_version": {"type": "string", "minLength": 1},
+    "cue_sheet": {
+      "description": "このエピソードのキューシート",
+      "type": "object"
+    },
+    "score": {
+      "description": "採点結果まるごと (score-2)。細部は score.schema.json で検証する",
+      "type": "object"
+    }
+  }
+}
