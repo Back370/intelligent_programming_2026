@@ -100,7 +100,14 @@ extract_params.py で出力する。曲の区間表。
 | キー | 意味 |
 |---|---|
 | `planner` | `rl` / `random` / `rule` (比較実験の基準) |
-| `policy` | 方策の種類と版。`random` / `rule` のときは `algo` に方策名を書く |
+| `policy` | 方策の種類と版。`random` / `rule` のときは `algo` に方策名を書く (`{"algo": "rule", "version": "rule-v1", "checkpoint": null}`) |
+| `catalog_version` | 素材カタログに `catalog_version` が書いてあればその値、なければ `cat-v1` |
+
+`src/policy/plan.py` が方策を 1 曲ぶん動かして書き出す (`src/pipeline.py` の `plan()` から呼ぶ)。書き出す前に validate_cue.py で検査し、通らなければ書かずに止める。
+
+```bash
+python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --catalog catalog/clip_catalog.json --planner rule
+```
 
 ### 3.1 cue_sheet の中身 (version `1.0`)
 
