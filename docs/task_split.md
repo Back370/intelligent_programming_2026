@@ -209,7 +209,7 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 | # | タイトル | Owner | Blocked by | Blocks | 状態 |
 |---|---|---|---|---|---|
 | PLAT-01 | リポジトリの骨格 + `develop` ブランチ + 既存ファイルの取り込み | A (+B) | — | 全部 | 完了 (#2)。B の既存ファイルの取り込みは EXT-01 / EVL-01 で行う |
-| PLAT-02 | `schemas/` に brief / curves / cue-envelope / score / log / catalog を置いて凍結 | 全員 (A リード) | PLAT-01 | 第1段階すべて | A 担当分 (cue_sheet / cue_envelope / log) は完了 (#2)。score は A が書いて B のレビュー待ち (RWD-01 の PR)。brief / curves / catalog は未着手 |
+| PLAT-02 | `schemas/` に brief / curves / cue-envelope / score / log / catalog を置いて凍結 | 全員 (A リード) | PLAT-01 | 第1段階すべて | A 担当分 (cue_sheet / cue_envelope / log) は完了 (#2)。score は A が書いて B のレビュー待ち (#6)。brief / curves / catalog は未着手 |
 | PLAT-03 | frame-1 と PC ↔ M5GO の通信方式の合意 | B + C | M5-02, M5-03 の初回測定 | RND-01, M5-05 | 未着手 |
 
 ### 9.2 第1段階
@@ -250,7 +250,7 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 |---|---|---|---|---|---|
 | JDG-01 | LLM 審査役: 候補モデルを動かす環境 (ローカルは vLLM + Qwen3-Omni の 4 ビット版) と、審査プロンプト (曲と 2 案の映像を渡して比較、順番を入れ替えて 2 回) | A | PLAT-02, RND-01 | JDG-02 | 未着手 |
 | JDG-02 | 候補モデルと人の比較評価との一致率を比べて、審査役を決める (人どうしの一致率も測る。目安 70%) | A | JDG-01, HUM-01 | RWD-02 | 未着手 |
-| RWD-01 | 報酬の合成 (α × ルール + (1−α) × LLM、門番違反は 0) と score への追記、log-3 の書き出し | A | PLAT-02 | POL-03 | レビュー中。環境に渡す報酬関数は EVL-02・RWD-02 のあとで作る |
+| RWD-01 | 報酬の合成 (α × ルール + (1−α) × LLM、門番違反は 0) と score への追記、log-3 の書き出し | A | PLAT-02 | POL-03 | レビュー中 (#6)。環境に渡す報酬関数は EVL-02・RWD-02 のあとで作る |
 | RND-02 | 音に合わせた加工 (キックで明るさ・拡大率、高音で色ずらし。`effects[].driver` を反映) | B | RND-01 | — | 未着手 |
 | EVL-01 | rule_eval.py を本物の素材で作った映像 (M5GO に送るのと同じ解像度・画質の JPEG) で閾値調整 | B | RND-01 | EVL-02, HUM-01 | 未着手 |
 | EVL-02 | 軽量版ルール評価 (キューシート + 素材カタログだけで推定、1 回数ミリ秒) | B | EVL-01 | POL-03 | 未着手 |
