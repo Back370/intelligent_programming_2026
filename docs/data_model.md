@@ -137,7 +137,22 @@ extract_params.py で出力する。曲の区間表。
 | `cues[].speed` | 素材の再生速度 `0.25` / `0.5` / `1` / `2`。素材の想定 BPM を曲の BPM に合わせたうえでの倍率 |
 | `cues[].effect_preset` | 効果プリセットの名前 (方策が選ぶ 10 種類のどれか)。ログと報酬モデルの入力に使う |
 | `cues[].effects[]` | プリセットを展開した中身。**レンダラはこちらを見て描く**。`type` は `brightness` / `zoom` / `rgb_shift` / `hue_shift` / `strobe`、`driver` は curves.json の値 (§2 の 8 種類)、`amount` は 0〜1 |
-| `cues[].transition` | この cue に入るときの切替方 `{"type", "beats"}`。`type` は `cut` / `crossfade` / `wipe` / `glitch`、前の cue と同じ素材を続けるとき (と曲の最初) は `none`。`beats` は cue の頭から数えた切替の拍数で、`none` と `cut` は 0 |
+| `cues[].transition` | この cue に入るときの切替方 `{"type", "beats"}`。`type` は `cut` / `crossfade` / `wipe` / `glitch`、前の cue と同じ素材を続けるとき (と曲の最初) は `none`。`beats` は cue の頭から数えた切替の拍数で、`none` と `cut` は 0。方策は `crossfade` / `wipe` を 2 拍、`glitch` を 1 拍で書く |
+
+効果プリセット 10 種類の中身 (`src/policy/actions.py`)。並びの番号が行動の値になるので、学習を始めたあとは並びを変えない。
+
+| `effect_preset` | `effects[]` (`type` / `driver` / `amount`) |
+|---|---|
+| `plain` | なし |
+| `slow_hue` | hue_shift / rms / 0.2 |
+| `kick_pulse` | brightness / kick / 0.4 |
+| `bass_glow` | brightness / low / 0.5 |
+| `kick_zoom` | zoom / kick / 0.4 |
+| `high_shift` | rgb_shift / high / 0.4 |
+| `build_zoom` | zoom / beat_phase / 0.3、brightness / kick / 0.3 |
+| `drop_full` | brightness / kick / 0.6、zoom / kick / 0.3、rgb_shift / high / 0.4 |
+| `snare_strobe` | strobe / snare / 0.5、rgb_shift / high / 0.3 |
+| `kick_strobe` | strobe / kick / 0.6、brightness / kick / 0.4 |
 
 構成の制約は `src/policy/validate_cue.py` で検査する (門番の「構成」)。
 
