@@ -213,9 +213,16 @@ python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/
 | `issues` | 人が読む診断。差し戻しは廃止したが、デバッグと検証に使う |
 | `sections[].reactivity` | 区間ごとに、映像がどの音に反応しているか (相関) |
 | `timeline` | 小節ごとの曲のエネルギー・映像の強さ・キック一致率・切替回数・点滅回数 |
+| `llm_judge.score` | 同じ曲の他の案に対する勝率 (0〜1)。`criteria` に書けるのは `mood_fit` / `story` / `freshness` だけ |
+| `reward.rule` / `reward.llm` | 合成に使った `total` と `llm_judge.score`。α = 1 (ルールのみ) のときと、門番を通らず審査役に見せなかったときは `llm` を `null` にする |
+| `reward.value` | α × `rule` + (1 − α) × `llm` (小数 3 桁)。`hard_ok` が `false` なら 0 |
 | `reward.source` | `real` (本物の評価) / `proxy` (軽量版ルール評価 + 報酬モデル) |
 
 指標の重みと計算方法は [`architecture.md`](architecture.md) §6。
+
+スキーマは `schemas/score.schema.json`、例は `examples/score_example.json`。🅰 の `llm_judge` / `reward` は項目を固定している。🅱 のルール部分は必須の項目だけを決めてあり、`sections[]` / `timeline[]` の細部は rule_eval.py の実際の出力に合わせて EVL-01 で締める。
+
+`reward` は `src/reward/combine.py` で合成し、`src/reward/record.py` で score.json に書き込む (ログへの追記も同時に行う。§5)。
 
 ---
 
@@ -237,6 +244,14 @@ log-2 から `human` (M5GO のボタン評価) を削除した版。ボタン評
 | `scoring_version` / `judge_version` / `catalog_version` | どの版の評価・審査・素材カタログで採点したか。比較実験の再現に使う |
 
 目視評価 (HUM-01) の結果はログに入れず、別の表で管理する (`testing.md` §5)。
+
+`src/reward/log.py` が cue.json と score.json から 1 行を作り、`logs/YYYYMMDD.jsonl` (`ts` の日付) に追記する。`planner` / `policy` / `catalog_version` / `cue_sheet` は cue.json から、`scoring_version` は score.json から、`judge_version` は score.json の `llm_judge` から写す (`llm_judge` がなければ `null`)。2 つのファイルの `song_id` / `run_id` が違えば止め、log-3 と score-2 のスキーマを通らなければ書かない。
+
+1 回の実行 (`data/<song_id>/<run_id>/`) ぶんを、報酬の書き込みとあわせて 1 コマンドで行える。
+
+```bash
+python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] [--source real] [--episode N]
+```
 
 ---
 

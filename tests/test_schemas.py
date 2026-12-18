@@ -16,6 +16,7 @@ EXAMPLE_TO_SCHEMA = {
     "cue_sheet_example.json": "cue_sheet.schema.json",
     "cue_envelope_example.json": "cue_envelope.schema.json",
     "log_example.json": "log.schema.json",
+    "score_example.json": "score.schema.json",
 }
 
 
@@ -89,3 +90,47 @@ def test_log_allows_null_judge_version_for_rule_only():
     doc = load(EXAMPLES / "log_example.json")
     doc["judge_version"] = None
     assert _is_valid("log.schema.json", doc)
+
+
+def test_score_allows_rule_eval_output_without_a_fields():
+    # rule_eval.py (B) が書いた直後は llm_judge と reward がまだない
+    doc = load(EXAMPLES / "score_example.json")
+    del doc["llm_judge"], doc["reward"]
+    assert _is_valid("score.schema.json", doc)
+
+
+def test_score_allows_rule_only_reward_without_llm():
+    # α = 1 (ルールのみ) なら LLM 評価なしで報酬を出せる
+    doc = load(EXAMPLES / "score_example.json")
+    del doc["llm_judge"]
+    doc["reward"] = {"rule": 0.924, "llm": None, "alpha": 1.0, "value": 0.924, "source": "real"}
+    assert _is_valid("score.schema.json", doc)
+
+
+def test_score_rejects_missing_llm_when_mixed():
+    doc = load(EXAMPLES / "score_example.json")
+    doc["reward"]["llm"] = None
+    assert not _is_valid("score.schema.json", doc)
+
+
+def test_score_allows_missing_llm_when_gate_failed():
+    # 門番を通らなかった案は審査役に見せなくてよい (報酬は 0)
+    doc = load(EXAMPLES / "score_example.json")
+    del doc["llm_judge"]
+    doc["hard_ok"] = doc["pass"] = False
+    doc["reward"].update(llm=None, value=0.0)
+    assert _is_valid("score.schema.json", doc)
+
+
+@pytest.mark.parametrize("field, value", [("source", "human"), ("value", 1.2), ("alpha", -0.1)])
+def test_score_rejects_bad_reward(field, value):
+    doc = load(EXAMPLES / "score_example.json")
+    doc["reward"][field] = value
+    assert not _is_valid("score.schema.json", doc)
+
+
+def test_score_rejects_unknown_judge_criteria():
+    # LLM には、ルールで測れない 3 項目だけを聞く (docs/architecture.md §5.2 対策 1)
+    doc = load(EXAMPLES / "score_example.json")
+    doc["llm_judge"]["criteria"]["sync"] = 0.5
+    assert not _is_valid("score.schema.json", doc)
