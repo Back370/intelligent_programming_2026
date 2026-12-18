@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "score.schema.json",
+  "title": "採点結果 — score-2",
+  "description": "書く人: B (ルール部分。rule_eval.py の出力そのまま) と A (llm_judge と reward を追記)。docs/data_model.md §4。ルール部分の細部 (sections / timeline の項目) は B が EVL-01 で締める",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scoring_version",
+    "song_id",
+    "run_id",
+    "hard_ok",
+    "pass",
+    "total",
+    "metrics",
+    "issues",
+    "sections",
+    "timeline"
+  ],
+  "$defs": {
+    "unit": {"type": "number", "minimum": 0, "maximum": 1}
+  },
+  "properties": {
+    "schema_version": {"const": "score-2"},
+    "scoring_version": {
+      "description": "ルール評価の重みと閾値の版 (例: w-v2)",
+      "type": "string",
+      "minLength": 1
+    },
+    "song_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "run_id": {"type": "string", "pattern": "^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"},
+    "hard_ok": {
+      "description": "門番 (構成・点滅) を通過したか。false なら報酬は 0",
+      "type": "boolean"
+    },
+    "pass": {
+      "description": "合格 (門番を通過、かつ total >= 0.65、かつ各指標 >= 0.40)",
+      "type": "boolean"
+    },
+    "total": {"$ref": "#/$defs/unit"},
+    "metrics": {
+      "type": "object",
+      "required": ["sync", "arc", "variety", "calm", "exposure", "flash_rate_max", "lag_ms"],
+      "properties": {
+        "sync": {"$ref": "#/$defs/unit"},
+        "arc": {"$ref": "#/$defs/unit"},
+        "variety": {"$ref": "#/$defs/unit"},
+        "calm": {"$ref": "#/$defs/unit"},
+        "exposure": {"$ref": "#/$defs/unit"},
+        "flash_rate_max": {
+          "description": "1 秒あたりの点滅の回数の最大",
+          "type": "number",
+          "minimum": 0
+        },
+        "lag_ms": {"description": "映像全体の遅れ (ミリ秒、負は進み)", "type": "number"}
+      }
+    },
+    "issues": {
+      "description": "人が読む診断。デバッグと検証に使う",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["metric", "note"],
+        "properties": {
+          "section": {"type": "string"},
+          "metric": {"type": "string"},
+          "value": {"type": "number"},
+          "target": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": {"type": "string"},
+          "label": {"enum": ["intro", "build", "drop", "break", "verse", "outro"]},
+          "reactivity": {
+            "description": "区間ごとに、映像がどの音に反応しているか (相関)",
+            "type": "object",
+            "additionalProperties": {"type": "number"}
+          }
+        }
+      }
+    },
+    "timeline": {
+      "description": "小節ごとの曲のエネルギー・映像の強さ・キック一致率・切替回数・点滅回数",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["bar"],
+        "properties": {
+          "bar": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "llm_judge": {
+      "description": "A が追記する。LLM 審査役の結果 (docs/architecture.md §5.1)",
+      "type": "object",
+      "required": ["judge_version", "mode", "score"],
+      "additionalProperties": false,
+      "properties": {
+        "judge_version": {"type": "string", "minLength": 1},
+        "mode": {"description": "2 案の比較", "const": "pairwise"},
+        "score": {
+          "description": "同じ曲の他の案に対する勝率 (0〜1)",
+          "$ref": "#/$defs/unit"
+        },
+        "criteria": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mood_fit": {"$ref": "#/$defs/unit"},
+            "story": {"$ref": "#/$defs/unit"},
+            "freshness": {"$ref": "#/$defs/unit"}
+          }
+        },
+        "reason": {"type": "string"}
+      }
+    },
+    "reward": {
+      "description": "A が追記する。報酬 = alpha × rule + (1 − alpha) × llm (門番を通らなければ 0)",
+      "type": "object",
+      "required": ["rule", "llm", "alpha", "value", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "rule": {"description": "ルール評価 (total)", "$ref": "#/$defs/unit"},
+        "llm": {
+          "description": "LLM 評価 (llm_judge.score)。alpha = 1 (ルールのみ) のときと、門番を通らず審査役に見せなかったときは null",
+          "oneOf": [{"$ref": "#/$defs/unit"}, {"type": "null"}]
+        },
+        "alpha": {"description": "報酬のうちルール評価の割合", "$ref": "#/$defs/unit"},
+        "value": {"description": "報酬 (小数 3 桁)", "$ref": "#/$defs/unit"},
+        "source": {
+          "description": "real (本物の評価) / proxy (軽量版ルール評価 + 報酬モデル)",
+          "enum": ["real", "proxy"]
+        }
+      }
+    }
+  },
+  "if": {
+    "required": ["reward"],
+    "properties": {
+      "hard_ok": {"const": true},
+      "reward": {"properties": {"alpha": {"exclusiveMaximum": 1}}}
+    }
+  },
+  "then": {
+    "description": "門番を通った案で LLM 評価を混ぜる (alpha < 1) なら、reward.llm は null にできない",
+    "properties": {"reward": {"properties": {"llm": {"type": "number"}}}}
+  }
+}
