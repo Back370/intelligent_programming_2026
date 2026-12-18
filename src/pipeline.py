@@ -17,6 +17,8 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 
+from src.policy.plan import write_cue
+
 DATA_DIR = Path("data")
 CATALOG_PATH = Path("catalog/clip_catalog.json")
 PLANNERS = ("random", "rule", "rl")
@@ -47,7 +49,7 @@ def plan(brief_path: Path, catalog_path: Path, run_dir: Path, planner: str) -> P
 
     `run_id` は `run_dir.name`、`song_id` は brief.json の値を使う。
     """
-    raise NotImplementedError("② 方策は POL-02 で実装する (担当: A)")
+    return write_cue(brief_path, catalog_path, run_dir, planner)
 
 
 def render(cue_path: Path, curves_path: Path, run_dir: Path) -> Path:

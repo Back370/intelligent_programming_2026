@@ -1,0 +1,114 @@
+"""比較の基準にする方策 (POL-02)。ランダム方策とルールベース方策。
+
+どちらも CueSheetEnv を見て、行動 (素材, 速さ, 効果プリセット, 切替方) の番号を返す関数として書く。
+行動マスクで選べない値は選ばない。
+
+ルールベース方策の考え方 (docs/architecture.md §4「対応づけの考え方」):
+- エネルギーが高い区間ほど動きの大きい素材を選ぶ。区間の種類に合うカテゴリ
+  (ドロップはレーザー・ストロボ・グリッチ、ブレイクは万華鏡、ビルドアップはトンネル) を少し優先する
+- 同じ素材を一定時間 (HOLD_BARS) 続けてから切り替える
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+
+from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
+from src.policy.env import CueSheetEnv
+
+Policy = Callable[[CueSheetEnv], list[int]]
+
+
+def run_episode(env: CueSheetEnv, policy: Policy, seed: int | None = None) -> dict:
+    """方策で 1 曲ぶんのキューシートを書く。env は 1 曲だけを持つものを渡す。"""
+    env.reset(seed=seed, options={"brief_index": 0})
+    terminated = False
+    while not terminated:
+        _, _, terminated, _, _ = env.step(policy(env))
+    return env.cue_sheet()
+
+
+class RandomPolicy:
+    """選べる値の中から、次元ごとに等しい確率で選ぶ。"""
+
+    def __init__(self, seed: int | None = None) -> None:
+        self.rng = np.random.default_rng(seed)
+
+    def __call__(self, env: CueSheetEnv) -> list[int]:
+        return [int(self.rng.choice(np.flatnonzero(mask))) for mask in env.masks()]
+
+
+HOLD_BARS = 8
+"""ルールベース方策が同じ素材を続ける小節数の目安。"""
+CATEGORY_BONUS = 0.2
+"""区間の種類に合うカテゴリの素材を、motion の差に換算してどれだけ優先するか。"""
+
+PREFERRED_CATEGORIES = {
+    "intro": {"kaleidoscope", "particles", "circle"},
+    "build": {"tunnel", "geometric"},
+    "drop": {"laser", "strobe", "glitch"},
+    "break": {"kaleidoscope", "particles"},
+    "verse": {"geometric", "circle", "particles"},
+    "outro": {"kaleidoscope", "particles", "circle"},
+}
+LABEL_PRESETS = {
+    "intro": "slow_hue",
+    "build": "build_zoom",
+    "drop": "drop_full",
+    "break": "slow_hue",
+    "verse": "kick_pulse",
+    "outro": "slow_hue",
+}
+LABEL_TRANSITIONS = {
+    "intro": "crossfade",
+    "build": "wipe",
+    "drop": "cut",
+    "break": "crossfade",
+    "verse": "crossfade",
+    "outro": "crossfade",
+}
+
+
+def _target_speed(energy: float) -> float:
+    if energy < 0.3:
+        return 0.5
+    if energy < 0.75:
+        return 1
+    return 2
+
+
+def _nearest_allowed(mask: np.ndarray, target: int) -> int:
+    allowed = np.flatnonzero(mask)
+    return int(allowed[np.argmin(np.abs(allowed - target))])
+
+
+def rule_policy(env: CueSheetEnv) -> list[int]:
+    """区間の種類とエネルギーから、決まった規則で行動を選ぶ。"""
+    clip_mask, speed_mask, preset_mask, transition_mask = env.masks()
+    section = env.section
+    energy, label = section["energy"], section["label"]
+
+    def mismatch(i: int) -> float:
+        clip = env.candidates[i]
+        bonus = CATEGORY_BONUS if clip["category"] in PREFERRED_CATEGORIES[label] else 0.0
+        return abs(clip["motion"] - energy) - bonus
+
+    allowed = sorted(np.flatnonzero(clip_mask), key=lambda i: (mismatch(i), i))
+    ids = [env.candidates[i]["id"] for i in allowed]
+    in_section = env.phrase.bar != section["bars"][0]
+    if in_section and env.run_clip in ids and env.bars_since_switch < HOLD_BARS:
+        clip_i = allowed[ids.index(env.run_clip)]  # 区間の途中では、しばらく同じ素材を続ける
+    elif in_section and len(allowed) > 1 and ids[0] == env.run_clip:
+        clip_i = allowed[1]  # 長く続いたので、次に合う素材に変える
+    else:
+        clip_i = allowed[0]  # 区間の頭では、区間に最も合う素材を選び直す
+
+    speed_i = _nearest_allowed(speed_mask, SPEEDS.index(_target_speed(energy)))
+    preset = PRESET_NAMES.index(LABEL_PRESETS[label])
+    preset_i = preset if preset_mask[preset] else PRESET_NAMES.index("plain")
+    transition_i = _nearest_allowed(
+        transition_mask, TRANSITION_NAMES.index(LABEL_TRANSITIONS[label])
+    )
+    return [int(clip_i), speed_i, preset_i, transition_i]
