@@ -217,7 +217,7 @@ PC (src/player) ──[Wi-Fi、TCP または WebSocket]──▶ M5GO (firmware/
 | # | タイトル | Owner | Blocked by | Blocks | 状態 |
 |---|---|---|---|---|---|
 | POL-01 | gymnasium 環境 (1 エピソード = 1 曲、1 ステップ = 4 小節、観測・MultiDiscrete 行動・行動マスク) | A | PLAT-02 | POL-02, POL-03 | レビュー中 |
-| POL-02 | ランダム方策・ルールベース方策で cue-envelope-2 を出力 (`concept` / `intent` は定型文で埋める) | A | POL-01 | RND-01 の結合, EXP-01 | 未着手 |
+| POL-02 | ランダム方策・ルールベース方策で cue-envelope-2 を出力 (`concept` / `intent` は定型文で埋める) | A | POL-01 | RND-01 の結合, EXP-01 | レビュー中 (`rl` は POL-03) |
 
 #### 抽出・素材・レンダラ (B)
 

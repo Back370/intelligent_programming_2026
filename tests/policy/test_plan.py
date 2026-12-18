@@ -1,0 +1,56 @@
+import json
+
+import pytest
+
+from src.policy.plan import main, make_cue_document, write_cue
+from src.policy.validate_cue import validate_cue_document
+
+RUN_ID = "20261214-153012-a1b2"
+
+
+@pytest.mark.parametrize("planner", ["random", "rule"])
+def test_cue_document_is_valid_envelope(brief, catalog, planner):
+    doc = make_cue_document(brief, catalog, planner, RUN_ID, seed=0)
+
+    assert validate_cue_document(doc, brief=brief, catalog=catalog) == []
+    assert doc["planner"] == planner
+    assert doc["policy"] == {"algo": planner, "version": f"{planner}-v1", "checkpoint": None}
+    assert (doc["song_id"], doc["run_id"]) == (brief["song_id"], RUN_ID)
+
+
+def test_catalog_version_is_taken_from_catalog(brief, catalog):
+    catalog["catalog_version"] = "cat-v2"
+
+    assert make_cue_document(brief, catalog, "rule", RUN_ID)["catalog_version"] == "cat-v2"
+    assert make_cue_document(brief, catalog["clips"], "rule", RUN_ID)["catalog_version"] == "cat-v1"
+
+
+def test_rl_is_not_implemented_yet(brief, catalog):
+    with pytest.raises(NotImplementedError):
+        make_cue_document(brief, catalog, "rl", RUN_ID)
+
+
+def test_write_cue_uses_run_dir_name_as_run_id(tmp_path, brief, catalog):
+    brief_path, catalog_path = tmp_path / "brief.json", tmp_path / "clip_catalog.json"
+    brief_path.write_text(json.dumps(brief), encoding="utf-8")
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    run_dir = tmp_path / brief["song_id"] / RUN_ID
+
+    path = write_cue(brief_path, catalog_path, run_dir, "rule")
+
+    assert path == run_dir / "cue.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["run_id"] == RUN_ID
+    assert "静かな立ち上がり" in path.read_text(encoding="utf-8")  # 日本語をそのまま書く
+
+
+def test_cli_writes_cue(tmp_path, brief, catalog, capsys):
+    brief_path, catalog_path = tmp_path / "brief.json", tmp_path / "clip_catalog.json"
+    brief_path.write_text(json.dumps(brief), encoding="utf-8")
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    run_dir = tmp_path / RUN_ID
+
+    main([str(brief_path), str(run_dir), "--catalog", str(catalog_path), "--planner", "random"])
+
+    assert (run_dir / "cue.json").exists()
+    assert capsys.readouterr().out.strip() == str(run_dir / "cue.json")
