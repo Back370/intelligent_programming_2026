@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "curves.schema.json",
+  "title": "フレームごとの音の値 — curves-1",
+  "description": "① 抽出 → ③ レンダラ・④ ルール評価。書く人: B (src/extract/extract_params.py)。値はすべて 30fps のフレームごとの配列で、長さはすべて n_frames = ceil(duration_sec × fps)。長さがそろっているかはスキーマでは書けないので extract_params.py で確かめる。docs/data_model.md §2",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "song_id",
+    "fps",
+    "duration_sec",
+    "n_frames",
+    "bar_offset_sec",
+    "beats",
+    "downbeats",
+    "kick",
+    "snare",
+    "hihat",
+    "low",
+    "mid",
+    "high",
+    "rms",
+    "centroid",
+    "onset",
+    "beat_phase"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "flags": {
+      "description": "そのフレームに拍 (小節の頭) があれば 1、なければ 0",
+      "type": "array",
+      "items": {"enum": [0, 1]}
+    },
+    "values": {
+      "description": "0〜1 (曲内の 5〜95 パーセンタイルで正規化、小数 3 桁)",
+      "type": "array",
+      "items": {"type": "number", "minimum": 0, "maximum": 1}
+    }
+  },
+  "properties": {
+    "schema_version": {"const": "curves-1"},
+    "song_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "fps": {"const": 30},
+    "duration_sec": {"type": "number", "exclusiveMinimum": 0},
+    "n_frames": {"description": "ceil(duration_sec × fps)", "type": "integer", "minimum": 1},
+    "bar_offset_sec": {
+      "description": "0 番の小節の頭の時刻 (秒、0 以上 bar_sec 未満)。小節 b (b ≥ 1) は bar_offset_sec + b × bar_sec から始まる。それより前 (弱起や無音) は 0 番の小節に含める。キューシートは小節番号しか持たないので、③ レンダラ・④ ルール評価が小節の時刻を求めるのに使う",
+      "type": "number",
+      "minimum": 0
+    },
+    "beats": {"$ref": "#/$defs/flags"},
+    "downbeats": {"$ref": "#/$defs/flags"},
+    "kick": {"description": "キック (低い打楽器) の強さ", "$ref": "#/$defs/values"},
+    "snare": {"description": "スネアの強さ", "$ref": "#/$defs/values"},
+    "hihat": {"description": "ハイハットの強さ", "$ref": "#/$defs/values"},
+    "low": {"description": "低音域 (〜200Hz) の音量", "$ref": "#/$defs/values"},
+    "mid": {"description": "中音域 (200〜2,000Hz) の音量", "$ref": "#/$defs/values"},
+    "high": {"description": "高音域 (2,000Hz〜) の音量", "$ref": "#/$defs/values"},
+    "rms": {"description": "音量", "$ref": "#/$defs/values"},
+    "centroid": {"description": "周波数の重心 (音の明るさ)", "$ref": "#/$defs/values"},
+    "onset": {"description": "音の立ち上がりの強さ", "$ref": "#/$defs/values"},
+    "beat_phase": {
+      "description": "拍の中での位置。拍の頭で 0、次の拍の直前で 1 に近づく",
+      "type": "array",
+      "items": {"type": "number", "minimum": 0, "exclusiveMaximum": 1}
+    }
+  }
+}

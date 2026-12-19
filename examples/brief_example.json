@@ -1,0 +1,95 @@
+{
+  "schema_version": "brief-1",
+  "song_id": "3f2a9c1b7d4e",
+  "analyzer": {
+    "method": "librosa",
+    "version": "extract_params-0.3"
+  },
+  "duration_sec": 91.0,
+  "bpm": 128.04,
+  "time_signature": "4/4",
+  "n_bars": 49,
+  "bar_sec": 1.874,
+  "sections": [
+    {
+      "id": "s0",
+      "label": "intro",
+      "bars": [
+        0,
+        7
+      ],
+      "start_sec": 0.0,
+      "end_sec": 14.992,
+      "energy": 0.23,
+      "trend": "flat",
+      "low": 0.04,
+      "high": 0.19,
+      "brightness": 0.25,
+      "density": 0.1
+    },
+    {
+      "id": "s1",
+      "label": "build",
+      "bars": [
+        8,
+        15
+      ],
+      "start_sec": 14.992,
+      "end_sec": 29.984,
+      "energy": 0.55,
+      "trend": "rising",
+      "low": 0.35,
+      "high": 0.48,
+      "brightness": 0.52,
+      "density": 0.45
+    },
+    {
+      "id": "s2",
+      "label": "drop",
+      "bars": [
+        16,
+        31
+      ],
+      "start_sec": 29.984,
+      "end_sec": 59.968,
+      "energy": 0.95,
+      "trend": "flat",
+      "low": 0.92,
+      "high": 0.81,
+      "brightness": 0.7,
+      "density": 0.88
+    },
+    {
+      "id": "s3",
+      "label": "break",
+      "bars": [
+        32,
+        39
+      ],
+      "start_sec": 59.968,
+      "end_sec": 74.96,
+      "energy": 0.3,
+      "trend": "falling",
+      "low": 0.12,
+      "high": 0.4,
+      "brightness": 0.45,
+      "density": 0.2
+    },
+    {
+      "id": "s4",
+      "label": "outro",
+      "bars": [
+        40,
+        48
+      ],
+      "start_sec": 74.96,
+      "end_sec": 91.0,
+      "energy": 0.15,
+      "trend": "falling",
+      "low": 0.08,
+      "high": 0.15,
+      "brightness": 0.22,
+      "density": 0.08
+    }
+  ]
+}
