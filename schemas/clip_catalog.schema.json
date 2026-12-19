@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "clip_catalog.schema.json",
+  "title": "素材カタログ — cat-v1",
+  "description": "書く人: B (src/render/build_catalog.py)。読む人: ② 方策 (観測と行動マスク) / ③ レンダラ / 発表資料のクレジット一覧 (CAT-02)。docs/data_model.md §6",
+  "type": "object",
+  "required": ["catalog_version", "clips"],
+  "additionalProperties": false,
+  "$defs": {
+    "unit": {"type": "number", "minimum": 0, "maximum": 1},
+    "clip": {
+      "type": "object",
+      "required": [
+        "id",
+        "file",
+        "category",
+        "tags",
+        "motion",
+        "brightness",
+        "flash",
+        "loop_bars",
+        "native_bpm",
+        "seamless",
+        "resolution",
+        "license",
+        "source",
+        "credit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"description": "素材の id (キューシートの clip / candidates に書く値)", "type": "string", "pattern": "^[a-z0-9_]+$"},
+        "file": {"description": "dataset/ からの相対パス (例: clips/laser_sweep_01.mp4)", "type": "string", "pattern": "^clips/.+"},
+        "category": {
+          "description": "手で付ける",
+          "enum": ["tunnel", "kaleidoscope", "geometric", "laser", "circle", "glitch", "particles", "strobe"]
+        },
+        "tags": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "motion": {"description": "動きの大きさ。等速で再生したときの出力 1 フレームあたりのオプティカルフローの平均を、カタログ内の順位で 0〜1 にしたもの", "$ref": "#/$defs/unit"},
+        "change": {
+          "description": "絵の変化の大きさ。フレーム間の輝度の差の平均を、カタログ内の順位で 0〜1 にしたもの。軽量版ルール評価 (rule_eval_lite.py) が使う。省略できる (省略すると motion と brightness から見積もる)",
+          "$ref": "#/$defs/unit"
+        },
+        "brightness": {"description": "平均輝度 (0〜1)", "$ref": "#/$defs/unit"},
+        "flash": {
+          "description": "等速で再生したときの、1 秒あたりの点滅 (輝度の急変) の回数。rule_eval.py と同じ数え方。方策は 速さ × flash で点滅を見積もる",
+          "type": "number",
+          "minimum": 0
+        },
+        "loop_bars": {"description": "素材 1 周が native_bpm で何小節か", "type": "number", "exclusiveMinimum": 0},
+        "native_bpm": {"description": "配布元の想定 BPM。記載がなければ 120", "type": "number", "exclusiveMinimum": 0},
+        "seamless": {"description": "最初と最後のフレームの差が小さく、つなぎ目が目立たないか", "type": "boolean"},
+        "resolution": {
+          "description": "[幅, 高さ] (ピクセル)",
+          "type": "array",
+          "prefixItems": [{"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "license": {"description": "配布元の表記 (例: CC0, CC BY 4.0)", "type": "string", "minLength": 1},
+        "source": {"description": "配布元", "type": "string", "minLength": 1},
+        "credit": {"description": "クレジット表記。CC BY は必須", "type": ["string", "null"]}
+      },
+      "if": {"properties": {"license": {"pattern": "^CC BY"}}},
+      "then": {
+        "description": "CC BY の素材はクレジットを必ず書く",
+        "properties": {"credit": {"type": "string", "minLength": 1}}
+      }
+    }
+  },
+  "properties": {
+    "catalog_version": {"description": "素材を足す・特徴量の計算を変えるたびに上げる (例: cat-v1)", "type": "string", "pattern": "^cat-v[0-9]+$"},
+    "clips": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/clip"}}
+  }
+}

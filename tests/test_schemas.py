@@ -19,6 +19,7 @@ EXAMPLE_TO_SCHEMA = {
     "score_example.json": "score.schema.json",
     "brief_example.json": "brief.schema.json",
     "curves_example.json": "curves.schema.json",
+    "clip_catalog_example.json": "clip_catalog.schema.json",
 }
 
 
@@ -189,3 +190,43 @@ def test_curves_rejects_negative_bar_offset():
     doc = load(EXAMPLES / "curves_example.json")
     doc["bar_offset_sec"] = -0.2
     assert not _is_valid("curves.schema.json", doc)
+
+
+def test_catalog_requires_credit_for_cc_by():
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0].update(license="CC BY 4.0", credit=None)
+    assert not _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_catalog_allows_cc0_without_credit():
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0].update(license="CC0", credit=None)
+    assert _is_valid("clip_catalog.schema.json", doc)
+
+
+@pytest.mark.parametrize("field", ["license", "source"])
+def test_catalog_requires_license_and_source(field):
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0][field] = ""
+    assert not _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_catalog_rejects_unknown_category():
+    # 方策の観測はカテゴリの one-hot なので、決めた 8 種類以外は受け付けない
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0]["category"] = "fire"
+    assert not _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_catalog_categories_match_policy():
+    from src.policy.actions import CATEGORIES
+
+    schema = load(SCHEMAS / "clip_catalog.schema.json")
+    assert schema["$defs"]["clip"]["properties"]["category"]["enum"] == list(CATEGORIES)
+
+
+def test_catalog_allows_flash_above_1():
+    # flash は 1 秒あたりの回数なので 1 を超えてよい
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0]["flash"] = 2.5
+    assert _is_valid("clip_catalog.schema.json", doc)
