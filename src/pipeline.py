@@ -19,6 +19,7 @@ from pathlib import Path
 
 from src.extract.extract_params import extract as extract_params
 from src.policy.plan import write_cue
+from src.render.render import render as render_frames
 
 DATA_DIR = Path("data")
 CATALOG_PATH = Path("catalog/clip_catalog.json")
@@ -58,7 +59,7 @@ def render(cue_path: Path, curves_path: Path, run_dir: Path) -> Path:
 
     担当: B。
     """
-    raise NotImplementedError("③ レンダラは RND-01 で実装する (担当: B)")
+    return render_frames(cue_path, curves_path, run_dir)
 
 
 def play(frames_path: Path, audio_path: Path) -> None:
