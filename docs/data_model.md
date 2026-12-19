@@ -315,7 +315,21 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] 
 - `id` は英小文字・数字・`_` だけ。`file` は `dataset/` からの相対パス (素材は `dataset/clips/` に置き、Git に入れない)。
 - `flash` は 0〜1 ではなく、**等速で再生したときの 1 秒あたりの点滅の回数** (方策は 速さ × `flash` で点滅を見積もる。`src/policy/actions.py`)。
 - `motion` は素材ごとのオプティカルフローの平均を、カタログの中の順位で 0〜1 にした値 (方策は区間の `energy` と比べるので、0〜1 に散らばっているほうがよい)。
+- `change` はフレーム間の輝度の差の平均を、同じく順位で 0〜1 にした値。軽量版ルール評価 (EVL-02) が映像の強さを見積もるのに使う。方策は使わないので、スキーマでは省略できる。
+- 特徴量はすべて、出力と同じ 30fps で取り出して測る (60fps の素材でも、等速で再生したときの出力 1 フレームあたりの値になる)。
 - スキーマは `schemas/clip_catalog.schema.json`、例は `examples/clip_catalog_example.json`。
+
+`src/render/build_catalog.py` が `dataset/clips/` の mp4 を読んで特徴量を計算し、手で付けたカテゴリ・タグ (`catalog/clip_labels.json`) と配布元のライセンス表記を合わせて書き出す。特徴量は M5GO に映すのと同じく、中央を 4:3 に切り抜いて 160×120 に縮小して測る。計算した値は `data/catalog_features.json` に残し、素材を足したときは新しい素材だけを測る。
+
+```bash
+python -m src.render.build_catalog --sheets data/contact_sheets   # 手で分類するための一覧画像 (1 行 = 1 本、4 コマ)
+python -m src.render.build_catalog                                # → catalog/clip_catalog.json
+```
+
+- 素材を足すときは、一覧画像を見て `catalog/clip_labels.json` にカテゴリとタグを書いてから作り直す。ラベルのない素材があると止まる。
+- 8 種類に当てはまらない、有機的・ゆっくりした絵 (液体・地形・人物・実写の風景) は `kaleidoscope` にまとめる (ルールベース方策が break に選ぶ、落ち着いた絵の分類)。
+- 配布元の想定 BPM の記載がない素材は `native_bpm` を 120 とみなす (mantissa.xyz には記載がない)。
+- 今の素材は mantissa.xyz の 127 本 (CC0。クレジットは任意だが、作者の希望に沿って `credit` に作者名を書く)。
 
 ---
 
