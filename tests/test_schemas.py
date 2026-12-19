@@ -140,6 +140,27 @@ def test_score_rejects_unknown_judge_criteria():
     assert not _is_valid("score.schema.json", doc)
 
 
+@pytest.mark.parametrize("key", ["sync", "reactivity", "flash_max"])
+def test_score_rejects_section_without_breakdown(key):
+    # sections は rule_eval.py が全区間について内訳を書く
+    doc = load(EXAMPLES / "score_example.json")
+    del doc["sections"][0][key]
+    assert not _is_valid("score.schema.json", doc)
+
+
+@pytest.mark.parametrize("key", ["hit_recall", "cuts", "cut_allow"])
+def test_score_rejects_bar_without_breakdown(key):
+    doc = load(EXAMPLES / "score_example.json")
+    del doc["timeline"][0][key]
+    assert not _is_valid("score.schema.json", doc)
+
+
+def test_score_rejects_reactivity_outside_correlation_range():
+    doc = load(EXAMPLES / "score_example.json")
+    doc["sections"][0]["reactivity"]["kick"] = 1.5
+    assert not _is_valid("score.schema.json", doc)
+
+
 @pytest.mark.parametrize("label", ["chorus", "Drop", ""])
 def test_brief_rejects_unknown_section_label(label):
     doc = load(EXAMPLES / "brief_example.json")

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "score.schema.json",
   "title": "採点結果 — score-2",
-  "description": "書く人: B (ルール部分。rule_eval.py の出力そのまま) と A (llm_judge と reward を追記)。docs/data_model.md §4。ルール部分の細部 (sections / timeline の項目) は B が EVL-01 で締める",
+  "description": "書く人: B (ルール部分。rule_eval.py の出力そのまま) と A (llm_judge と reward を追記)。docs/data_model.md §4",
   "type": "object",
   "required": [
     "schema_version",
@@ -71,29 +71,66 @@
       }
     },
     "sections": {
+      "description": "キューシートの区間ごとの内訳 (キューシートの区間の順)",
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id"],
+        "required": [
+          "id",
+          "label",
+          "music_rel_energy",
+          "visual_intensity",
+          "sync",
+          "calm",
+          "flash_max",
+          "reactivity"
+        ],
         "properties": {
-          "id": {"type": "string"},
+          "id": {"type": "string", "pattern": "^s[0-9]+$"},
           "label": {"enum": ["intro", "build", "drop", "break", "verse", "outro"]},
+          "music_rel_energy": {"description": "曲の相対エネルギーの平均", "$ref": "#/$defs/unit"},
+          "visual_intensity": {"description": "映像の強さの平均", "$ref": "#/$defs/unit"},
+          "sync": {"description": "区間の sync (遅れの減点込み)", "$ref": "#/$defs/unit"},
+          "calm": {"$ref": "#/$defs/unit"},
+          "flash_max": {"description": "1 秒あたりの点滅の回数の最大", "type": "number", "minimum": 0},
           "reactivity": {
-            "description": "区間ごとに、映像がどの音に反応しているか (相関)",
+            "description": "区間ごとに、映像がどの音に反応しているか (相関、-1〜1)",
             "type": "object",
-            "additionalProperties": {"type": "number"}
+            "required": ["kick", "snare", "hihat", "low", "high", "rms"],
+            "additionalProperties": {"type": "number", "minimum": -1, "maximum": 1}
           }
         }
       }
     },
     "timeline": {
-      "description": "小節ごとの曲のエネルギー・映像の強さ・キック一致率・切替回数・点滅回数",
+      "description": "小節ごとの曲のエネルギー・映像の強さ・キック一致率・切替回数・点滅回数 (小節の順)",
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["bar"],
+        "required": [
+          "bar",
+          "start_sec",
+          "music_energy",
+          "visual_intensity",
+          "hit_precision",
+          "hit_recall",
+          "cuts",
+          "cut_allow",
+          "flash_per_sec"
+        ],
         "properties": {
-          "bar": {"type": "integer", "minimum": 0}
+          "bar": {"type": "integer", "minimum": 0},
+          "start_sec": {"type": "number", "minimum": 0},
+          "music_energy": {"description": "曲の相対エネルギー", "$ref": "#/$defs/unit"},
+          "visual_intensity": {"description": "映像の強さ", "$ref": "#/$defs/unit"},
+          "hit_precision": {
+            "description": "映像の変化の山のうち、拍か裏拍に乗っている割合",
+            "$ref": "#/$defs/unit"
+          },
+          "hit_recall": {"description": "キックのうち、映像の変化の山がある割合", "$ref": "#/$defs/unit"},
+          "cuts": {"description": "素材の切替の回数", "type": "integer", "minimum": 0},
+          "cut_allow": {"description": "1 小節あたりの切替回数の許容", "type": "number", "minimum": 0},
+          "flash_per_sec": {"description": "1 秒あたりの点滅の回数", "type": "number", "minimum": 0}
         }
       }
     },
