@@ -1,0 +1,29 @@
+{
+  "schema_version": "frame-1",
+  "song_id": "3f2a9c1b7d4e",
+  "run_id": "20261214-153012-a1b2",
+  "fps": 30,
+  "width": 320,
+  "height": 240,
+  "jpeg_quality": 70,
+  "frames": [
+    {
+      "i": 0,
+      "t_sec": 0.0,
+      "file": "frames/000000.jpg",
+      "bytes": 12034
+    },
+    {
+      "i": 1,
+      "t_sec": 0.033,
+      "file": "frames/000001.jpg",
+      "bytes": 11876
+    },
+    {
+      "i": 2,
+      "t_sec": 0.067,
+      "file": "frames/000002.jpg",
+      "bytes": 12410
+    }
+  ]
+}

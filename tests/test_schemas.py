@@ -20,6 +20,7 @@ EXAMPLE_TO_SCHEMA = {
     "brief_example.json": "brief.schema.json",
     "curves_example.json": "curves.schema.json",
     "clip_catalog_example.json": "clip_catalog.schema.json",
+    "frames_example.json": "frame.schema.json",
 }
 
 
@@ -230,3 +231,25 @@ def test_catalog_allows_flash_above_1():
     doc = load(EXAMPLES / "clip_catalog_example.json")
     doc["clips"][0]["flash"] = 2.5
     assert _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_frames_rejects_other_fps():
+    doc = load(EXAMPLES / "frames_example.json")
+    doc["fps"] = 15
+    assert not _is_valid("frame.schema.json", doc)
+
+
+@pytest.mark.parametrize(
+    "file", ["000000.jpg", "frames/0.jpg", "frames/000000.png", "/abs/000000.jpg"]
+)
+def test_frames_rejects_unexpected_file_path(file):
+    doc = load(EXAMPLES / "frames_example.json")
+    doc["frames"][0]["file"] = file
+    assert not _is_valid("frame.schema.json", doc)
+
+
+@pytest.mark.parametrize("quality", [0, 101])
+def test_frames_rejects_quality_out_of_range(quality):
+    doc = load(EXAMPLES / "frames_example.json")
+    doc["jpeg_quality"] = quality
+    assert not _is_valid("frame.schema.json", doc)

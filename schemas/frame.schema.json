@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frame.schema.json",
+  "title": "JPEG フレームの一覧 — frame-1 (案)",
+  "description": "③ レンダラ → ⑤ 再生・M5GO。書く人: B (src/render/render.py)、読む人: C (src/player)。JPEG は 1 フレーム 1 ファイルで frames.json と同じ場所の frames/ に置く。width / height / jpeg_quality は M5-02 の測定で決める。フレームが 0 番から隙間なく並ぶか、bytes が実際の大きさと合うかはスキーマでは書けないので render.py のテストで確かめる。docs/data_model.md §7",
+  "type": "object",
+  "required": ["schema_version", "song_id", "run_id", "fps", "width", "height", "jpeg_quality", "frames"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "frame-1"},
+    "song_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "run_id": {"type": "string", "pattern": "^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"},
+    "fps": {"description": "curves.json と同じ 30", "const": 30},
+    "width": {"description": "JPEG の幅 (ピクセル)。M5GO の画面は 320", "type": "integer", "minimum": 1},
+    "height": {"description": "JPEG の高さ (ピクセル)。M5GO の画面は 240", "type": "integer", "minimum": 1},
+    "jpeg_quality": {"type": "integer", "minimum": 1, "maximum": 100},
+    "frames": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["i", "t_sec", "file", "bytes"],
+        "additionalProperties": false,
+        "properties": {
+          "i": {"description": "フレーム番号 (0 始まり)。送るときの uint32 の番号と同じ", "type": "integer", "minimum": 0},
+          "t_sec": {"description": "曲の頭からの時刻 = i / fps (小数 3 桁)", "type": "number", "minimum": 0},
+          "file": {"description": "frames.json からの相対パス", "type": "string", "pattern": "^frames/[0-9]{6}\\.jpg$"},
+          "bytes": {"description": "JPEG のバイト数。送る量の見積もりと受信側の検査に使う", "type": "integer", "minimum": 1}
+        }
+      }
+    }
+  }
+}
