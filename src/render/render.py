@@ -256,7 +256,7 @@ def render(
         old.unlink()
 
     if effect_fn is None and effects:
-        effect_fn = CurveEffects(curves, FPS)
+        effect_fn = CurveEffects(curves, FPS, jpeg_quality=quality)
     library = ClipLibrary(catalog, dataset_dir, width, height)
     listing = []
     for i, frame in enumerate(iter_frames(sheet, timing, library, effect_fn)):

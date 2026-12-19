@@ -105,6 +105,36 @@ def test_guard_limits_flashing_clip_itself():
     assert eff.guard.damped > 0
 
 
+def test_guard_measures_the_jpeg_that_rule_eval_reads(monkeypatch):
+    # jpeg_quality を渡すと、書き出すのと同じ画質の JPEG にして読み直した絵で数える
+    from src.render.render import encode_jpeg
+
+    seen = []
+    decode = visual.decode_jpeg_for_analysis
+
+    def spy(data):
+        seen.append(data)
+        return decode(data)
+
+    monkeypatch.setattr(visual, "decode_jpeg_for_analysis", spy)
+    frames = [gray(100), gray(140)]
+    eff = fx.CurveEffects(curves(n=2), jpeg_quality=55)
+    run(eff, frames, cue())
+    assert seen == [encode_jpeg(f, 55) for f in frames]
+    # 渡さなければ JPEG にしない (加工だけを確かめるテスト用)
+    seen.clear()
+    run(fx.CurveEffects(curves(n=2)), frames, cue())
+    assert seen == []
+
+
+def test_decode_jpeg_for_analysis_size():
+    from src.render.render import encode_jpeg
+
+    img = visual.decode_jpeg_for_analysis(encode_jpeg(gray(200), 70))
+    assert img.shape == (120, 160, 3)
+    assert abs(int(img.mean()) - 200) <= 2
+
+
 def test_guard_leaves_calm_video_alone():
     frames = [gray(100 + (i % 3)) for i in range(60)]
     eff = fx.CurveEffects(curves(n=60))

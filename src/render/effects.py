@@ -33,11 +33,10 @@ RGB_SHIFT_MAX = 0.04
 HUE_SHIFT_MAX = 90
 """OpenCV の色相は 0〜179 なので、90 で 180 度。"""
 
-GUARD_SIZE = (160, 120)
+GUARD_SIZE = visual.ANALYSIS_SIZE
 """FlashGuard が明るさを測る大きさ (ルール評価と同じ)。"""
 GUARD_MAX_FLASHES = 2
-"""ガードが許す 1 秒あたりの点滅。門番 (3 回) より 1 回少なくし、JPEG にしたときの誤差で
-評価側の数え方が 1 回ずれても上限を超えないようにする。"""
+"""ガードが許す 1 秒あたりの点滅。門番 (3 回) より 1 回少なくし、余裕を持たせる。"""
 
 
 def _zoom(frame: np.ndarray, factor: float) -> np.ndarray:
@@ -84,10 +83,15 @@ class FlashGuard:
     1 回)。閾値をずらすと明暗の向きの判定が逆になることがあるので、閾値はそろえ、
     許す回数 (GUARD_MAX_FLASHES) を門番より少なくして余裕を持たせる。
     超えそうなフレームは前に出したフレームと混ぜ、大きな変化にならないところまで戻す。
+
+    jpeg_quality を渡すと、その画質の JPEG にして読み直した絵で数える (ルール評価が読むのと同じ絵)。
+    多くのブロックが閾値ぎりぎりで変わる素材では、JPEG の誤差だけで数が 1 秒 2 回ほどずれるため
+    (113 秒の曲で、ガードは 2 回に抑えたのに評価では 4 回になった)。
     """
 
-    def __init__(self, fps: int = 30) -> None:
+    def __init__(self, fps: int = 30, jpeg_quality: int | None = None) -> None:
         self.fps = fps
+        self.jpeg_quality = jpeg_quality
         self.prev_lum: np.ndarray | None = None
         self.prev_out: np.ndarray | None = None
         self.last_raw = 0
@@ -96,11 +100,15 @@ class FlashGuard:
         self.damped = 0
         """変化を抑えたフレームの数 (確認用)。"""
 
-    @staticmethod
-    def _lum(frame: np.ndarray) -> np.ndarray:
+    def _lum(self, frame: np.ndarray) -> np.ndarray:
         import cv2
 
-        small = cv2.resize(frame, GUARD_SIZE, interpolation=cv2.INTER_AREA)
+        if self.jpeg_quality is not None:
+            from src.render.render import encode_jpeg  # render が effects を読むので、ここで読む
+
+            small = visual.decode_jpeg_for_analysis(encode_jpeg(frame, self.jpeg_quality))
+        else:
+            small = cv2.resize(frame, GUARD_SIZE, interpolation=cv2.INTER_AREA)
         return visual.block_means(visual.luma(small[None]))[0]
 
     def _raw(self, lum: np.ndarray) -> int:
@@ -146,12 +154,15 @@ class CurveEffects:
     """cue の effects[] を curves.json の値でかけ、最後に FlashGuard をかける。
 
     render.py の effect_fn に渡す。フレームは曲の頭から順に 1 枚ずつ渡すこと (状態を持つ)。
+    jpeg_quality は FlashGuard に渡す (書き出す JPEG の画質)。
     """
 
-    def __init__(self, curves: dict, fps: int = 30, guard: bool = True) -> None:
+    def __init__(
+        self, curves: dict, fps: int = 30, guard: bool = True, jpeg_quality: int | None = None
+    ) -> None:
         self.curves = curves
         self.fps = fps
-        self.guard = FlashGuard(fps) if guard else None
+        self.guard = FlashGuard(fps, jpeg_quality) if guard else None
         self._strobe_alpha = 0.0
         self._last_strobe = -(10**9)
 
