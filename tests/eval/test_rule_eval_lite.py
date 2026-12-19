@@ -142,3 +142,23 @@ def test_energy_matched_plan_beats_reversed_plan(lite, envelope, catalog):
     bad = lite(plan(calm, busy))
     assert good["metrics"]["arc"] > bad["metrics"]["arc"]
     assert good["total"] > bad["total"]
+
+
+def test_agreement_stats():
+    from src.eval.compare_lite import agreement
+
+    def score(total, passed, **m):
+        metrics = dict.fromkeys(("sync", "arc", "variety", "calm", "exposure"), 0.5) | m
+        return {"total": total, "pass": passed, "metrics": metrics}
+
+    pairs = [
+        (score(0.5, False, arc=0.1), score(0.55, False, arc=0.3)),
+        (score(0.6, False, arc=0.2), score(0.66, True, arc=0.4)),
+        (score(0.8, True, arc=0.9), score(0.85, True, arc=0.95)),
+    ]
+    out = agreement(pairs)
+    assert out["n"] == 3
+    assert out["total"]["pearson"] > 0.99 and out["total"]["spearman"] == 1.0
+    assert out["total"]["mean_diff"] == pytest.approx(0.053, abs=1e-3)
+    assert out["sync"]["pearson"] is None  # どちらも一定なら相関は出さない
+    assert out["pass_agree"] == pytest.approx(2 / 3, abs=1e-3)
