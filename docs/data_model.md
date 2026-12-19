@@ -23,7 +23,7 @@
 | 版 | ファイル | 書く人 | 読む人 | Notion からの変更 |
 |---|---|---|---|---|
 | `brief-1` | brief.json | 🅱 ① | 🅰 ②・④' | なし |
-| (版なし) | curves.json | 🅱 ① | 🅱 ③・④ | なし |
+| `curves-1` | curves.json | 🅱 ① | 🅱 ③・④ | **版を付けた** (Notion では版なし) |
 | `cue-envelope-2` | cue.json (実行計画書) | 🅰 ② | 🅱 ③・④ | なし |
 | `score-2` | score.json (採点結果) | 🅱 ④ + 🅰 ④'・報酬 | 🅰 報酬・ログ | なし |
 | `log-3` | logs/YYYYMMDD.jsonl | 🅰 | 全員 | **`human` を削除** (log-2 → log-3) |
@@ -58,23 +58,42 @@ extract_params.py で出力する。曲の区間表。
 | `trend` | `rising` / `flat` / `falling` |
 | `low` / `high` / `brightness` / `density` | 低音量・高音量・音の明るさ・手数 (0〜1) |
 
+- `n_bars` は `ceil((duration_sec − bar_offset_sec) / bar_sec)` (最後の小節は途中で曲が終わってよい。`bar_offset_sec` は curves.json)。区間は曲の頭から隙間なく並び、最後の区間は `n_bars - 1` で終わる。
+- スキーマは `schemas/brief.schema.json`、例は `examples/brief_example.json` (`examples/cue_sheet_example.json` と同じ区切り)。
+
 方策はこの区間の値を観測として使う。LLM 審査役には、曲の説明として文字で添えることがある (添えるかは JDG-02 で決める。`architecture.md` §5.1)。
 
 ---
 
-## 2. curves.json (① → ③・④) 🅱
+## 2. curves.json (① → ③・④) 🅱 — `curves-1`
 
-フレームごと (30fps) の値。配列の長さはすべて `ceil(duration_sec × fps)` にそろえる。
+フレームごと (30fps) の値。配列の長さはすべて `n_frames` = `ceil(duration_sec × fps)` にそろえる。
+Notion では版がなかったが、出力するファイルにはすべて版を書く決まり (`spec.md` §6) なので `curves-1` を付けた。読むのは 🅱 だけ。
+
+```json
+{
+  "schema_version": "curves-1", "song_id": "3f2a9c1b7d4e",
+  "fps": 30, "duration_sec": 91.0, "n_frames": 2730, "bar_offset_sec": 0.312,
+  "beats": [1, 0, 0, ...], "downbeats": [1, 0, 0, ...],
+  "kick": [0.92, 0.61, ...], "snare": [...], "hihat": [...],
+  "low": [...], "mid": [...], "high": [...], "rms": [...], "centroid": [...], "onset": [...],
+  "beat_phase": [0.0, 0.071, ...]
+}
+```
 
 | キー | 内容 |
 |---|---|
-| `beats` / `downbeats` | 拍・小節頭 |
-| `kick` / `snare` / `hihat` | 打楽器ごとの強さ |
-| `low` / `mid` / `high` | 帯域ごとの音量 |
-| `rms` | 音量 |
-| `centroid` | 周波数の重心 (音の明るさ) |
-| `onset` | 音の立ち上がり |
-| `beat_phase` | 拍の中での位置 |
+| `bar_offset_sec` | 0 番の小節の頭の時刻 (0 以上 `bar_sec` 未満)。小節 b (b ≥ 1) は `bar_offset_sec + b × bar_sec` から始まる。それより前 (弱起や無音) は 0 番の小節に含める。キューシートは小節番号と `bar_sec` しか持たないので、③・④ はこれで小節の時刻を求める |
+| `beats` / `downbeats` | 拍・小節頭。そのフレームに拍 (小節の頭) があれば 1、なければ 0 |
+| `kick` / `snare` / `hihat` | 打楽器ごとの強さ (0〜1) |
+| `low` / `mid` / `high` | 帯域ごとの音量 (〜200Hz / 200〜2,000Hz / 2,000Hz〜、0〜1) |
+| `rms` | 音量 (0〜1) |
+| `centroid` | 周波数の重心 (音の明るさ、0〜1) |
+| `onset` | 音の立ち上がり (0〜1) |
+| `beat_phase` | 拍の中での位置。拍の頭で 0、次の拍の直前で 1 に近づく (1 は含まない) |
+
+`beats` / `downbeats` 以外の値は、曲内の 5〜95 パーセンタイルで 0〜1 に正規化し、小数 3 桁にする (`beat_phase` を除く)。
+スキーマは `schemas/curves.schema.json`、例は `examples/curves_example.json` (2 秒の短い曲)。
 
 キューシートの `effects[].driver` に書けるのは `kick snare hihat low mid high rms beat_phase` のみ。
 
@@ -281,7 +300,11 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] 
 | `seamless` | 自動: 最初と最後のフレームの差が小さいか |
 | `license` / `source` / `credit` | 配布元の表記を写す。CC BY は `credit` 必須。M5GO には表示せず、**発表資料に載せる** (CAT-02) |
 
-- `file` は `dataset/` からの相対パス (素材は `dataset/clips/` に置き、Git に入れない)。
+- ファイル全体は `{"catalog_version": "cat-v1", "clips": [上の 1 本ぶんを素材の数だけ]}` の形。
+- `id` は英小文字・数字・`_` だけ。`file` は `dataset/` からの相対パス (素材は `dataset/clips/` に置き、Git に入れない)。
+- `flash` は 0〜1 ではなく、**等速で再生したときの 1 秒あたりの点滅の回数** (方策は 速さ × `flash` で点滅を見積もる。`src/policy/actions.py`)。
+- `motion` は素材ごとのオプティカルフローの平均を、カタログの中の順位で 0〜1 にした値 (方策は区間の `energy` と比べるので、0〜1 に散らばっているほうがよい)。
+- スキーマは `schemas/clip_catalog.schema.json`、例は `examples/clip_catalog_example.json`。
 
 ---
 
