@@ -11,6 +11,8 @@ data/<song_id>/<run_id>/frames/000000.jpg … と frames.json を書く。
 - 前の cue と同じ素材が続く (切替方 none) ときは、頭に戻さず続きから再生する
 - 切替 (crossfade / wipe / glitch) は cue の頭から transition.beats 拍の間、
   前の素材も進めながら混ぜる
+- 最後に cue の effects[] を curves.json の値でかけ、点滅が 1 秒 3 回を超えないように抑える
+  (src/render/effects.py、RND-02)
 
 使い方:
     python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json \\
@@ -33,6 +35,7 @@ import numpy as np
 from src.extract.check import schema_errors
 from src.render.clips import DATASET_DIR, clip_path, probe, read_frames
 from src.render.compose import blend
+from src.render.effects import CurveEffects
 
 FPS = 30
 WIDTH, HEIGHT = 320, 240
@@ -228,10 +231,15 @@ def render(
     height: int = HEIGHT,
     quality: int = JPEG_QUALITY,
     audio: Path | None = None,
+    effects: bool = True,
     effect_fn: EffectFn | None = None,
 ) -> Path:
     """run_dir に JPEG フレームと frames.json (と audio があれば preview.mp4) を書き、
-    frames.json のパスを返す。run_dir を省略すると cue.json と同じ場所に書く。"""
+    frames.json のパスを返す。run_dir を省略すると cue.json と同じ場所に書く。
+
+    effects が True なら、音に合わせた加工と点滅の上限 (src/render/effects.py) をかける。
+    effect_fn を渡すと、その加工に置き換える。
+    """
     envelope = json.loads(cue_path.read_text(encoding="utf-8"))
     curves = json.loads(curves_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -247,6 +255,8 @@ def render(
     for old in frames_dir.glob("*.jpg"):  # 前に作ったフレームが残らないようにする
         old.unlink()
 
+    if effect_fn is None and effects:
+        effect_fn = CurveEffects(curves, FPS)
     library = ClipLibrary(catalog, dataset_dir, width, height)
     listing = []
     for i, frame in enumerate(iter_frames(sheet, timing, library, effect_fn)):
@@ -285,6 +295,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--height", type=int, default=HEIGHT)
     parser.add_argument("--quality", type=int, default=JPEG_QUALITY)
     parser.add_argument("--audio", type=Path, default=None, help="評価用の映像 (mp4) に重ねる曲")
+    parser.add_argument("--no-effects", action="store_true", help="音に合わせた加工をかけない")
     args = parser.parse_args(argv)
     path = render(
         args.run_dir / "cue.json",
@@ -296,6 +307,7 @@ def main(argv: list[str] | None = None) -> None:
         height=args.height,
         quality=args.quality,
         audio=args.audio,
+        effects=not args.no_effects,
     )
     print(path)
 
