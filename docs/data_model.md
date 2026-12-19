@@ -331,6 +331,13 @@ python -m src.render.build_catalog                                # → catalog/
 - 配布元の想定 BPM の記載がない素材は `native_bpm` を 120 とみなす (mantissa.xyz には記載がない)。
 - 今の素材は mantissa.xyz の 127 本 (CC0。クレジットは任意だが、作者の希望に沿って `credit` に作者名を書く)。
 
+発表資料に載せるクレジット一覧 (CAT-02) は、カタログから `src/render/credits.py` で作る。配布元・ライセンス・クレジットが同じ素材を 1 行にまとめ、CC BY の素材には改変の内容 (切り抜き・縮小・加工) を書く。
+
+```bash
+python -m src.render.credits                              # 全素材 → catalog/CREDITS.md
+python -m src.render.credits --cues data/<song_id>/<run_id>/cue.json   # 発表で流す映像に使った素材だけ
+```
+
 ---
 
 ## 7. frames.json — JPEG フレームの一覧 (③ → ⑤) 🅱 → 🅲 — `frame-1` (新規・案)
