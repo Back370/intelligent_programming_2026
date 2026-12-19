@@ -11,12 +11,27 @@ uv pip install -p .venv -r requirements.txt     # 全部 (重い)
 uv pip install -p .venv -r requirements-ci.txt  # Lint とテストに要るものだけ
 ```
 
+素材カタログ・レンダラ・プレビューには ffmpeg (ffprobe) も要る (macOS なら `brew install ffmpeg`)。
+
 ## よく使うコマンド
 
 ```bash
 ruff check --fix . && ruff format .   # Lint と整形
 pytest                                # 軽いテストだけ
 python -m src.pipeline <音声ファイル> --planner rule
+pytest -m slow                        # 映像や音を作る重いテスト (ffmpeg・opencv・librosa が要る)
+```
+
+段ごとに動かすとき (詳しくは [`docs/data_model.md`](docs/data_model.md)):
+
+```bash
+python -m src.extract.extract_params <音声ファイル>                    # ① → data/<song_id>/brief.json, curves.json
+python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/  # ② → cue.json
+python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json   # ③ → frames.json と JPEG
+python -m src.eval.rule_eval data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json        # ④ → score.json
+python -m src.render.build_catalog    # 素材カタログ (dataset/clips/ → catalog/clip_catalog.json)
+python -m src.eval.compare_lite data/ # 軽量版ルール評価と本物の比較
+python -m src.eval.monitor data/ --lite  # 方策の出力の偏り・抜け穴の疑い
 ```
 
 ## Git に入れないファイルの置き場所
