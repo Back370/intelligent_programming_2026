@@ -365,6 +365,18 @@ JPEG は 1 フレーム 1 ファイルで `data/<song_id>/<run_id>/frames/` に�
 
 - JPEG のファイル名はフレーム番号の 6 桁 (`frames/000000.jpg`)。`t_sec` は `i / fps` を小数 3 桁に丸めた値。フレームは 0 番から隙間なく、曲の長さぶん (`ceil(duration_sec × fps)` 枚) 並ぶ。
 - スキーマは `schemas/frame.schema.json`、例は `examples/frames_example.json`。C の受信側の実装 (M5-03) や測定 (M5-02) で項目が足りなければ、版を上げて B と C で合意する。
+`src/render/render.py` が cue.json・curves.json・素材カタログから JPEG と frames.json を書く (`src/pipeline.py` の `render()` から呼ぶ)。音声ファイルを渡すと、LLM 審査役に見せる評価用の映像 (`preview.mp4`、JPEG に曲の音声を重ねたもの) も書く。ルール評価は frames.json の JPEG をそのまま読む (M5GO に送るのと同じ解像度・画質で採点するため)。
+
+```bash
+python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json [--audio 曲.wav] [--quality 70]
+```
+
+- 小節 b の頭のフレームは `round((bar_offset_sec + b × bar_sec) × 30)` (0 番の小節は 0 フレーム目から)。
+- 素材は中央を 4:3 に切り抜いて縮小し、`speed × 曲の BPM / native_bpm` の速さで再生する。最後まで来たら頭に戻る。
+- 前の cue と同じ素材が続くときは頭に戻さず続きから再生する。素材を変えるときは新しい素材を頭から再生する。
+- 切替は cue の頭から `transition.beats` 拍の間、前の素材も進めながら混ぜる (`crossfade` は重ねる、`wipe` は左から塗り替える、`glitch` は横帯ごとに一度だけ切り替えて左右にずらす。帯を毎フレーム入れ替えると点滅になるため)。
+- 合成曲 (113 秒) で 12.8 秒、JPEG は平均 14.9KB (320×240、画質 70)。
+
 - PC から M5GO へは、1 フレームを「フレーム番号 (uint32、リトルエンディアン) + JPEG の長さ (uint32、リトルエンディアン) + JPEG のバイト列」で送る (`architecture.md` §7)。
 
 ---
