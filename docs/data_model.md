@@ -331,7 +331,7 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] 
 - 特徴量はすべて、出力と同じ 30fps で取り出して測る (60fps の素材でも、等速で再生したときの出力 1 フレームあたりの値になる)。
 - スキーマは `schemas/clip_catalog.schema.json`、例は `examples/clip_catalog_example.json`。
 
-`src/render/build_catalog.py` が `dataset/clips/` の mp4 を読んで特徴量を計算し、手で付けたカテゴリ・タグ (`catalog/clip_labels.json`) と配布元のライセンス表記を合わせて書き出す。特徴量は M5GO に映すのと同じく、中央を 4:3 に切り抜いて 160×120 に縮小して測る。計算した値は `data/catalog_features.json` に残し、素材を足したときは新しい素材だけを測る。
+`src/render/build_catalog.py` が `dataset/clips/` の mp4 を読んで特徴量を計算し、手で付けたカテゴリ・タグ (`catalog/clip_labels.json`) と配布元のライセンス表記を合わせて書き出す。特徴量は M5GO に映すのと同じく、中央を 4:3 に切り抜いて 160×120 に縮小し、30fps で取り出して測る。素材を入れ替えたら、軽量版ルール評価の分布の表 (`rule_eval_lite.py` の `FLOW_BY_RANK` / `CHANGE_BY_RANK`) も `data/catalog_features.json` から作り直す。計算した値は `data/catalog_features.json` に残し、素材を足したときは新しい素材だけを測る。
 
 ```bash
 python -m src.render.build_catalog --sheets data/contact_sheets   # 手で分類するための一覧画像 (1 行 = 1 本、4 コマ)
