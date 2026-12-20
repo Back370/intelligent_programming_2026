@@ -61,6 +61,17 @@ extract_params.py で出力する。曲の区間表。
 - `n_bars` は `ceil((duration_sec − bar_offset_sec) / bar_sec)` (最後の小節は途中で曲が終わってよい。`bar_offset_sec` は curves.json)。区間は曲の頭から隙間なく並び、最後の区間は `n_bars - 1` で終わる。
 - スキーマは `schemas/brief.schema.json`、例は `examples/brief_example.json` (`examples/cue_sheet_example.json` と同じ区切り)。
 
+`src/extract/extract_params.py` が音声ファイルから brief.json と curves.json を同時に作る (`src/pipeline.py` の `extract()` から呼ぶ)。書き出す前にスキーマと区間のつじつまを検査し (`src/extract/check.py`)、通らなければ書かずに止める。
+
+```bash
+python -m src.extract.extract_params <音声ファイル> [--data-dir data]   # → data/<song_id>/brief.json, curves.json
+```
+
+- テンポは曲の途中で変わらないと見なす。拍の位置は ±10ms ほど、小節の頭は「スネアが 2・4 拍目に乗る」ことと「区間の変わり目は小節の頭にある」ことから決める。
+- 区間の種類は、区間のエネルギーと前後の並びから規則で付ける (最初と最後の静かな区間は intro / outro、上がっていって次がもっと高ければ build、曲の最大に近ければ drop、低ければ break、残りは verse)。
+- allin1 は macOS で入れにくいため、まだ使っていない。本物の曲で区間の推定が外れるようなら allin1 に切り替える。
+- 本物の曲は Git に入れられないので、テストには拍・小節・区間の答えが分かっている合成曲 (`src/extract/synth_song.py`) を使う。
+
 方策はこの区間の値を観測として使う。LLM 審査役には、曲の説明として文字で添えることがある (添えるかは JDG-02 で決める。`architecture.md` §5.1)。
 
 ---

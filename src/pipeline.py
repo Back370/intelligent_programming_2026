@@ -17,6 +17,7 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 
+from src.extract.extract_params import extract as extract_params
 from src.policy.plan import write_cue
 
 DATA_DIR = Path("data")
@@ -41,7 +42,7 @@ def make_run_id(now: datetime | None = None) -> str:
 
 def extract(audio_path: Path, song_dir: Path) -> tuple[Path, Path]:
     """① brief.json と curves.json を song_dir に書き、2 つのパスを返す。担当: B。"""
-    raise NotImplementedError("① 抽出は EXT-01 で実装する (担当: B)")
+    return extract_params(audio_path, song_dir)
 
 
 def plan(brief_path: Path, catalog_path: Path, run_dir: Path, planner: str) -> Path:
