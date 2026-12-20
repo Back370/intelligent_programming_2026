@@ -1,0 +1,304 @@
+"""③ レンダラ (RND-01): キューシートに沿って素材を合成し、JPEG フレーム (frame-1) にする。
+
+docs/data_model.md §3・§7。cue.json (cue-envelope-2) と curves.json と素材カタログを読み、
+data/<song_id>/<run_id>/frames/000000.jpg … と frames.json を書く。
+音声ファイルを渡すと、LLM 審査役に見せる評価用の映像 (曲の音声つきの mp4) も書く。
+
+時刻の決まり:
+- フレーム i は曲の頭から i / 30 秒。枚数は curves.json の n_frames (曲の長さぶん)
+- 小節 b (b ≥ 1) は bar_offset_sec + b × bar_sec から始まる (curves.json)。0 番の小節は曲の頭から
+- 素材は speed × 曲の BPM / 素材の native_bpm の速さで再生し、素材の最後まで来たら頭に戻る
+- 前の cue と同じ素材が続く (切替方 none) ときは、頭に戻さず続きから再生する
+- 切替 (crossfade / wipe / glitch) は cue の頭から transition.beats 拍の間、
+  前の素材も進めながら混ぜる
+
+使い方:
+    python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json \\
+        [--catalog catalog/clip_catalog.json] [--audio 曲.wav]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import subprocess
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from src.extract.check import schema_errors
+from src.render.clips import DATASET_DIR, clip_path, probe, read_frames
+from src.render.compose import blend
+
+FPS = 30
+WIDTH, HEIGHT = 320, 240
+JPEG_QUALITY = 70
+"""M5GO の画面と同じ大きさ。画質は M5-02 の測定で決める (docs/architecture.md §7.1)。"""
+CLIP_CACHE_SIZE = 4
+"""同時にメモリに置く素材の数 (切替の間は前と次の 2 本が要る)。"""
+
+EffectFn = Callable[[np.ndarray, dict, int], np.ndarray]
+"""(フレーム, cue, フレーム番号) → 加工したフレーム。音に合わせた加工 (RND-02) を差し込む口。"""
+
+
+@dataclass(frozen=True)
+class Timing:
+    """曲の時刻と小節の対応。"""
+
+    n_frames: int
+    bpm: float
+    bar_sec: float
+    bar_offset_sec: float
+
+    @property
+    def beat_sec(self) -> float:
+        return 60.0 / self.bpm
+
+    def bar_frame(self, bar: int) -> int:
+        """小節 bar が始まるフレーム。"""
+        if bar == 0:
+            return 0
+        return min(self.n_frames, int(round((self.bar_offset_sec + bar * self.bar_sec) * FPS)))
+
+
+@dataclass(frozen=True)
+class Segment:
+    """1 つの cue が映るフレームの範囲。"""
+
+    cue: dict
+    start: int
+    end: int
+    """この cue の最後のフレームの次。"""
+    changes_clip: bool
+    """前の cue と違う素材か (曲の最初の cue は True)。"""
+    transition_frames: int
+    """前の素材と混ぜるフレーム数 (cut と none は 0)。"""
+    seed: int
+    """glitch の種。同じキューシートなら毎回同じ。"""
+
+
+def segments(sheet: dict, timing: Timing) -> list[Segment]:
+    """キューシートの cue を、曲の頭から順にフレームの範囲にする。"""
+    cues = [cue for sec in sheet["sections"] for cue in sec["cues"]]
+    out, prev_clip = [], None
+    for k, cue in enumerate(cues):
+        start = timing.bar_frame(cue["bar"])
+        end = timing.bar_frame(cues[k + 1]["bar"]) if k + 1 < len(cues) else timing.n_frames
+        changes = cue["clip"] != prev_clip
+        kind = cue["transition"]["type"]
+        beats = cue["transition"]["beats"]
+        mix = 0
+        if changes and prev_clip is not None and kind not in ("none", "cut"):
+            mix = min(end - start, int(round(beats * timing.beat_sec * FPS)))
+        out.append(Segment(cue, start, end, changes, mix, seed=k))
+        prev_clip = cue["clip"]
+    return out
+
+
+class ClipLibrary:
+    """素材のフレームを、使うときに読み込んで少しの間だけ置いておく。"""
+
+    def __init__(self, catalog: dict, dataset_dir: Path, width: int, height: int) -> None:
+        self.clips = {c["id"]: c for c in catalog["clips"]}
+        self.dataset_dir = dataset_dir
+        self.size = (width, height)
+        self._frames: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._fps: dict[str, float] = {}
+
+    def frames(self, clip_id: str) -> np.ndarray:
+        if clip_id in self._frames:
+            self._frames.move_to_end(clip_id)
+            return self._frames[clip_id]
+        path = clip_path(self.clips[clip_id], self.dataset_dir)
+        self._fps[clip_id] = probe(path).fps
+        self._frames[clip_id] = read_frames(path, *self.size)
+        while len(self._frames) > CLIP_CACHE_SIZE:
+            self._frames.popitem(last=False)
+        return self._frames[clip_id]
+
+    def step(self, clip_id: str, speed: float, bpm: float) -> float:
+        """出力 1 フレームぶんに進む、素材のフレーム数。"""
+        self.frames(clip_id)
+        native = self.clips[clip_id]["native_bpm"]
+        return speed * (bpm / native) * self._fps[clip_id] / FPS
+
+    def frame_at(self, clip_id: str, pos: float) -> np.ndarray:
+        frames = self.frames(clip_id)
+        return frames[int(pos) % len(frames)]
+
+
+def iter_frames(
+    sheet: dict,
+    timing: Timing,
+    library: ClipLibrary,
+    effect_fn: EffectFn | None = None,
+) -> Iterator[np.ndarray]:
+    """曲の頭から 1 フレームずつ、合成したフレーム (RGB) を返す。"""
+    prev_clip, prev_pos, prev_step = None, 0.0, 0.0
+    cur_clip, cur_pos, cur_step = None, 0.0, 0.0
+    for seg in segments(sheet, timing):
+        cue = seg.cue
+        if seg.changes_clip:
+            prev_clip, prev_pos, prev_step = cur_clip, cur_pos, cur_step
+            cur_clip, cur_pos = cue["clip"], 0.0
+        cur_step = library.step(cur_clip, cue["speed"], timing.bpm)
+        for i in range(seg.start, seg.end):
+            frame = library.frame_at(cur_clip, cur_pos)
+            k = i - seg.start
+            if k < seg.transition_frames and prev_clip is not None:
+                old = library.frame_at(prev_clip, prev_pos)
+                progress = (k + 1) / (seg.transition_frames + 1)
+                frame = blend(cue["transition"]["type"], old, frame, progress, seg.seed, i)
+                prev_pos += prev_step
+            if effect_fn is not None:
+                frame = effect_fn(frame, cue, i)
+            yield frame
+            cur_pos += cur_step
+
+
+def encode_jpeg(frame: np.ndarray, quality: int) -> bytes:
+    import cv2
+
+    bgr = np.ascontiguousarray(frame[:, :, ::-1])  # OpenCV は BGR
+    ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise RuntimeError("JPEG にできない")
+    return buf.tobytes()
+
+
+def frames_errors(doc: dict, run_dir: Path) -> list[str]:
+    """frames.json の検査。スキーマと、番号・時刻・ファイルの大きさのつじつま。"""
+    errors = schema_errors(doc, "frame.schema.json")
+    if errors:
+        return errors
+    for k, f in enumerate(doc["frames"]):
+        if f["i"] != k:
+            errors.append(f"frames[{k}].i は {k}: {f['i']}")
+            break
+        if not math.isclose(f["t_sec"], round(k / doc["fps"], 3)):
+            errors.append(f"frames[{k}].t_sec は i / fps: {f['t_sec']}")
+            break
+        path = run_dir / f["file"]
+        if not path.exists() or path.stat().st_size != f["bytes"]:
+            errors.append(f"frames[{k}] の {f['file']} がないか、bytes が合わない")
+            break
+    return errors
+
+
+def write_preview(frames_dir: Path, audio: Path, out: Path) -> Path:
+    """JPEG フレームと曲の音声から、評価用の映像 (mp4) を作る。"""
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-framerate",
+            str(FPS),
+            "-i",
+            str(frames_dir / "%06d.jpg"),
+            "-i",
+            str(audio),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(out),
+        ],
+        check=True,
+    )
+    return out
+
+
+def render(
+    cue_path: Path,
+    curves_path: Path,
+    run_dir: Path | None = None,
+    *,
+    catalog_path: Path = Path("catalog/clip_catalog.json"),
+    dataset_dir: Path = DATASET_DIR,
+    width: int = WIDTH,
+    height: int = HEIGHT,
+    quality: int = JPEG_QUALITY,
+    audio: Path | None = None,
+    effect_fn: EffectFn | None = None,
+) -> Path:
+    """run_dir に JPEG フレームと frames.json (と audio があれば preview.mp4) を書き、
+    frames.json のパスを返す。run_dir を省略すると cue.json と同じ場所に書く。"""
+    envelope = json.loads(cue_path.read_text(encoding="utf-8"))
+    curves = json.loads(curves_path.read_text(encoding="utf-8"))
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    if envelope["song_id"] != curves["song_id"]:
+        raise ValueError(f"cue.json と curves.json の曲が違う: {envelope['song_id']}")
+    sheet = envelope["cue_sheet"]
+    g = sheet["global"]
+    timing = Timing(curves["n_frames"], g["bpm"], g["bar_sec"], curves["bar_offset_sec"])
+
+    run_dir = run_dir or cue_path.parent
+    frames_dir = run_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for old in frames_dir.glob("*.jpg"):  # 前に作ったフレームが残らないようにする
+        old.unlink()
+
+    library = ClipLibrary(catalog, dataset_dir, width, height)
+    listing = []
+    for i, frame in enumerate(iter_frames(sheet, timing, library, effect_fn)):
+        data = encode_jpeg(frame, quality)
+        name = f"frames/{i:06d}.jpg"
+        (run_dir / name).write_bytes(data)
+        listing.append({"i": i, "t_sec": round(i / FPS, 3), "file": name, "bytes": len(data)})
+
+    doc = {
+        "schema_version": "frame-1",
+        "song_id": envelope["song_id"],
+        "run_id": envelope["run_id"],
+        "fps": FPS,
+        "width": width,
+        "height": height,
+        "jpeg_quality": quality,
+        "frames": listing,
+    }
+    errors = frames_errors(doc, run_dir)
+    if errors:
+        raise ValueError("frames.json が検査を通らない:\n" + "\n".join(errors))
+    path = run_dir / "frames.json"
+    path.write_text(json.dumps(doc, separators=(",", ":")) + "\n", encoding="utf-8")
+    if audio is not None:
+        write_preview(frames_dir, audio, run_dir / "preview.mp4")
+    return path
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="キューシートから JPEG フレームを作る")
+    parser.add_argument("run_dir", type=Path, help="cue.json のある場所 (data/<song_id>/<run_id>/)")
+    parser.add_argument("--curves", type=Path, required=True)
+    parser.add_argument("--catalog", type=Path, default=Path("catalog/clip_catalog.json"))
+    parser.add_argument("--dataset-dir", type=Path, default=DATASET_DIR)
+    parser.add_argument("--width", type=int, default=WIDTH)
+    parser.add_argument("--height", type=int, default=HEIGHT)
+    parser.add_argument("--quality", type=int, default=JPEG_QUALITY)
+    parser.add_argument("--audio", type=Path, default=None, help="評価用の映像 (mp4) に重ねる曲")
+    args = parser.parse_args(argv)
+    path = render(
+        args.run_dir / "cue.json",
+        args.curves,
+        args.run_dir,
+        catalog_path=args.catalog,
+        dataset_dir=args.dataset_dir,
+        width=args.width,
+        height=args.height,
+        quality=args.quality,
+        audio=args.audio,
+    )
+    print(path)
+
+
+if __name__ == "__main__":
+    main()
