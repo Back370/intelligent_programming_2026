@@ -29,6 +29,7 @@ python -m src.extract.extract_params <音声ファイル>                    # �
 python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/  # ② → cue.json
 python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json   # ③ → frames.json と JPEG
 python -m src.eval.rule_eval data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json        # ④ → score.json
+python -m src.judge.judge data/<song_id>/ --audio <曲の音声> --base-url http://localhost:8000/v1 --model <モデル ID>  # LLM 審査役で案を比べる
 python -m src.render.build_catalog    # 素材カタログ (dataset/clips/ → catalog/clip_catalog.json)
 python -m src.eval.compare_lite data/ # 軽量版ルール評価と本物の比較
 python -m src.eval.monitor data/ --lite  # 方策の出力の偏り・抜け穴の疑い
