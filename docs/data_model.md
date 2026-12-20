@@ -338,6 +338,8 @@ JPEG は 1 フレーム 1 ファイルで `data/<song_id>/<run_id>/frames/` に�
 | `frames[].file` | JPEG ファイルの、frames.json からの相対パス |
 | `frames[].bytes` | JPEG のバイト数。送る量の見積もりと受信側の検査に使う |
 
+- JPEG のファイル名はフレーム番号の 6 桁 (`frames/000000.jpg`)。`t_sec` は `i / fps` を小数 3 桁に丸めた値。フレームは 0 番から隙間なく、曲の長さぶん (`ceil(duration_sec × fps)` 枚) 並ぶ。
+- スキーマは `schemas/frame.schema.json`、例は `examples/frames_example.json`。C の受信側の実装 (M5-03) や測定 (M5-02) で項目が足りなければ、版を上げて B と C で合意する。
 - PC から M5GO へは、1 フレームを「フレーム番号 (uint32、リトルエンディアン) + JPEG の長さ (uint32、リトルエンディアン) + JPEG のバイト列」で送る (`architecture.md` §7)。
 
 ---
