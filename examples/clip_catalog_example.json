@@ -1,0 +1,215 @@
+{
+  "catalog_version": "cat-v1",
+  "clips": [
+    {
+      "id": "kaleido_slow_01",
+      "file": "clips/kaleido_slow_01.mp4",
+      "category": "kaleidoscope",
+      "tags": [
+        "kaleidoscope"
+      ],
+      "motion": 0.15,
+      "brightness": 0.5,
+      "flash": 0.0,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "kaleido_slow_02",
+      "file": "clips/kaleido_slow_02.mp4",
+      "category": "kaleidoscope",
+      "tags": [
+        "kaleidoscope"
+      ],
+      "motion": 0.25,
+      "brightness": 0.6,
+      "flash": 0.1,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "particles_drift_01",
+      "file": "clips/particles_drift_01.mp4",
+      "category": "particles",
+      "tags": [
+        "particles"
+      ],
+      "motion": 0.2,
+      "brightness": 0.3,
+      "flash": 0.0,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "circle_pulse_01",
+      "file": "clips/circle_pulse_01.mp4",
+      "category": "circle",
+      "tags": [
+        "circle"
+      ],
+      "motion": 0.4,
+      "brightness": 0.5,
+      "flash": 0.3,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "geometric_grid_01",
+      "file": "clips/geometric_grid_01.mp4",
+      "category": "geometric",
+      "tags": [
+        "geometric"
+      ],
+      "motion": 0.5,
+      "brightness": 0.6,
+      "flash": 0.2,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "tunnel_accel_01",
+      "file": "clips/tunnel_accel_01.mp4",
+      "category": "tunnel",
+      "tags": [
+        "tunnel"
+      ],
+      "motion": 0.65,
+      "brightness": 0.5,
+      "flash": 0.2,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "laser_sweep_01",
+      "file": "clips/laser_sweep_01.mp4",
+      "category": "laser",
+      "tags": [
+        "laser"
+      ],
+      "motion": 0.9,
+      "brightness": 0.8,
+      "flash": 0.4,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "laser_sweep_02",
+      "file": "clips/laser_sweep_02.mp4",
+      "category": "laser",
+      "tags": [
+        "laser"
+      ],
+      "motion": 0.85,
+      "brightness": 0.7,
+      "flash": 0.5,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "strobe_hit_01",
+      "file": "clips/strobe_hit_01.mp4",
+      "category": "strobe",
+      "tags": [
+        "strobe"
+      ],
+      "motion": 0.95,
+      "brightness": 0.9,
+      "flash": 2.0,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    },
+    {
+      "id": "glitch_burst_01",
+      "file": "clips/glitch_burst_01.mp4",
+      "category": "glitch",
+      "tags": [
+        "glitch"
+      ],
+      "motion": 0.8,
+      "brightness": 0.6,
+      "flash": 1.0,
+      "loop_bars": 2,
+      "native_bpm": 120,
+      "seamless": true,
+      "resolution": [
+        1920,
+        1080
+      ],
+      "license": "CC0",
+      "source": "test",
+      "credit": null
+    }
+  ]
+}

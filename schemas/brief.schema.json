@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brief.schema.json",
+  "title": "曲の区間表 — brief-1",
+  "description": "① 抽出 → ② 方策・④' LLM 審査役。書く人: B (src/extract/extract_params.py)。区間のつじつま (曲の頭から隙間なく並び、n_bars でちょうど終わる) はスキーマでは書けないので extract_params.py で確かめる。docs/data_model.md §1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "song_id",
+    "analyzer",
+    "duration_sec",
+    "bpm",
+    "time_signature",
+    "n_bars",
+    "bar_sec",
+    "sections"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "unit": {"type": "number", "minimum": 0, "maximum": 1},
+    "section": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "bars",
+        "start_sec",
+        "end_sec",
+        "energy",
+        "trend",
+        "low",
+        "high",
+        "brightness",
+        "density"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"description": "区間の id。曲の頭から s0, s1, ...", "type": "string", "pattern": "^s[0-9]+$"},
+        "label": {"enum": ["intro", "build", "drop", "break", "verse", "outro"]},
+        "bars": {
+          "description": "[開始, 終了] (両端を含む小節番号、0 始まり)",
+          "type": "array",
+          "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "start_sec": {"type": "number", "minimum": 0},
+        "end_sec": {"type": "number", "minimum": 0},
+        "energy": {"description": "盛り上がり (音量・低音・キックの合成)", "$ref": "#/$defs/unit"},
+        "trend": {"description": "区間の中でエネルギーが上がるか・下がるか", "enum": ["rising", "flat", "falling"]},
+        "low": {"description": "低音の量", "$ref": "#/$defs/unit"},
+        "high": {"description": "高音の量", "$ref": "#/$defs/unit"},
+        "brightness": {"description": "音の明るさ (周波数の重心)", "$ref": "#/$defs/unit"},
+        "density": {"description": "手数 (音の立ち上がりの多さ)", "$ref": "#/$defs/unit"}
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {"const": "brief-1"},
+    "song_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "analyzer": {
+      "description": "解析の方法と版 (例: {\"method\": \"librosa\", \"version\": \"extract_params-0.3\"})",
+      "type": "object",
+      "required": ["method", "version"],
+      "properties": {
+        "method": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1}
+      }
+    },
+    "duration_sec": {"type": "number", "exclusiveMinimum": 0},
+    "bpm": {"type": "number", "exclusiveMinimum": 0},
+    "time_signature": {"description": "拍子。今は 4/4 だけを扱う", "const": "4/4"},
+    "n_bars": {"description": "曲の小節数", "type": "integer", "minimum": 1},
+    "bar_sec": {"description": "1 小節の秒数 (240 / bpm)", "type": "number", "exclusiveMinimum": 0},
+    "sections": {
+      "description": "曲の頭から順に、隙間なく並べる",
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/section"}
+    }
+  }
+}

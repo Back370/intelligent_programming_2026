@@ -17,6 +17,9 @@ EXAMPLE_TO_SCHEMA = {
     "cue_envelope_example.json": "cue_envelope.schema.json",
     "log_example.json": "log.schema.json",
     "score_example.json": "score.schema.json",
+    "brief_example.json": "brief.schema.json",
+    "curves_example.json": "curves.schema.json",
+    "clip_catalog_example.json": "clip_catalog.schema.json",
 }
 
 
@@ -134,3 +137,96 @@ def test_score_rejects_unknown_judge_criteria():
     doc = load(EXAMPLES / "score_example.json")
     doc["llm_judge"]["criteria"]["sync"] = 0.5
     assert not _is_valid("score.schema.json", doc)
+
+
+@pytest.mark.parametrize("label", ["chorus", "Drop", ""])
+def test_brief_rejects_unknown_section_label(label):
+    doc = load(EXAMPLES / "brief_example.json")
+    doc["sections"][0]["label"] = label
+    assert not _is_valid("brief.schema.json", doc)
+
+
+@pytest.mark.parametrize("key", ["energy", "low", "high", "brightness", "density"])
+def test_brief_rejects_value_outside_unit(key):
+    doc = load(EXAMPLES / "brief_example.json")
+    doc["sections"][0][key] = 1.2
+    assert not _is_valid("brief.schema.json", doc)
+
+
+def test_brief_rejects_other_time_signature():
+    doc = load(EXAMPLES / "brief_example.json")
+    doc["time_signature"] = "3/4"
+    assert not _is_valid("brief.schema.json", doc)
+
+
+def test_curves_rejects_driver_outside_unit():
+    doc = load(EXAMPLES / "curves_example.json")
+    doc["kick"][0] = 1.5
+    assert not _is_valid("curves.schema.json", doc)
+
+
+def test_curves_rejects_beat_flag_other_than_0_or_1():
+    doc = load(EXAMPLES / "curves_example.json")
+    doc["beats"][0] = 0.5
+    assert not _is_valid("curves.schema.json", doc)
+
+
+def test_curves_rejects_other_fps():
+    # キューシートの global.fps と同じ 30 に固定する
+    doc = load(EXAMPLES / "curves_example.json")
+    doc["fps"] = 60
+    assert not _is_valid("curves.schema.json", doc)
+
+
+def test_curves_rejects_beat_phase_of_1():
+    # 拍の頭は 0。1 は次の拍の頭なので 0 と書く
+    doc = load(EXAMPLES / "curves_example.json")
+    doc["beat_phase"][0] = 1.0
+    assert not _is_valid("curves.schema.json", doc)
+
+
+def test_curves_rejects_negative_bar_offset():
+    # 最初の小節の頭より前 (弱起や無音) は 0 番の小節に含めるので、頭の時刻は 0 以上
+    doc = load(EXAMPLES / "curves_example.json")
+    doc["bar_offset_sec"] = -0.2
+    assert not _is_valid("curves.schema.json", doc)
+
+
+def test_catalog_requires_credit_for_cc_by():
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0].update(license="CC BY 4.0", credit=None)
+    assert not _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_catalog_allows_cc0_without_credit():
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0].update(license="CC0", credit=None)
+    assert _is_valid("clip_catalog.schema.json", doc)
+
+
+@pytest.mark.parametrize("field", ["license", "source"])
+def test_catalog_requires_license_and_source(field):
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0][field] = ""
+    assert not _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_catalog_rejects_unknown_category():
+    # 方策の観測はカテゴリの one-hot なので、決めた 8 種類以外は受け付けない
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0]["category"] = "fire"
+    assert not _is_valid("clip_catalog.schema.json", doc)
+
+
+def test_catalog_categories_match_policy():
+    from src.policy.actions import CATEGORIES
+
+    schema = load(SCHEMAS / "clip_catalog.schema.json")
+    assert schema["$defs"]["clip"]["properties"]["category"]["enum"] == list(CATEGORIES)
+
+
+def test_catalog_allows_flash_above_1():
+    # flash は 1 秒あたりの回数なので 1 を超えてよい
+    doc = load(EXAMPLES / "clip_catalog_example.json")
+    doc["clips"][0]["flash"] = 2.5
+    assert _is_valid("clip_catalog.schema.json", doc)
