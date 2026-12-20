@@ -116,7 +116,7 @@ def test_reward_functions_are_called(brief, catalog):
         brief,
         catalog,
         step_reward_fn=lambda cue, section: calls.append(section["id"]) or 0.1,
-        episode_reward_fn=lambda sheet: 1.0,
+        episode_reward_fn=lambda sheet, brief: 1.0,
     )
     env.reset(seed=0)
 
@@ -173,3 +173,17 @@ def test_concept_merges_repeated_labels():
 def test_preset_names_are_known_to_concept():
     # 効果プリセットの名前はキューシートにそのまま書くので、空白や記号を含めない
     assert all(name.isidentifier() for name in PRESET_NAMES)
+
+
+def test_episode_reward_gets_brief_and_info_has_sheet(brief, catalog):
+    seen = []
+    env = CueSheetEnv(brief, catalog, episode_reward_fn=lambda s, b: seen.append(b) or 0.0)
+    env.reset(seed=0)
+
+    rng, terminated = np.random.default_rng(0), False
+    while not terminated:
+        _, _, terminated, _, info = env.step(sample_masked(env, rng))
+
+    assert seen == [brief]
+    assert info["song_id"] == brief["song_id"]
+    assert info["cue_sheet"] == env.cue_sheet()
