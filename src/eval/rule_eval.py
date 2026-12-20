@@ -200,13 +200,12 @@ def peaks(x: np.ndarray, radius: int = 3, k: float = 0.5) -> np.ndarray:
     """山のフレーム番号 (前後 radius フレームで最大、かつ平均 + k × 標準偏差を超える)。"""
     if len(x) == 0:
         return np.array([], dtype=int)
+    x = np.asarray(x, dtype=float)
     thr = x.mean() + k * x.std()
-    out = []
-    for i in range(len(x)):
-        lo, hi = max(0, i - radius), min(len(x), i + radius + 1)
-        if x[i] > thr and x[i] == x[lo:hi].max() and (i == 0 or x[i] > x[i - 1]):
-            out.append(i)
-    return np.array(out, dtype=int)
+    padded = np.pad(x, radius, constant_values=-np.inf)
+    local_max = np.lib.stride_tricks.sliding_window_view(padded, 2 * radius + 1).max(axis=1)
+    rising = np.concatenate([[True], x[1:] > x[:-1]])
+    return np.nonzero((x > thr) & (x == local_max) & rising)[0]
 
 
 def match_rate(events: np.ndarray, targets: np.ndarray, tol: int = HIT_TOL) -> float:

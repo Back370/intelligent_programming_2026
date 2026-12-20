@@ -87,10 +87,16 @@ def block_means(lum: np.ndarray, grid: tuple[int, int] = FLASH_GRID) -> np.ndarr
 
 def change_sign(d: np.ndarray, delta: float = FLASH_DELTA, area: float = FLASH_AREA) -> int:
     """ブロックごとの輝度の差 d から、大きな変化の向き (+1 / -1 / 0) を決める。"""
-    up, down = float((d >= delta).mean()), float((d <= -delta).mean())
-    if max(up, down) < area:
-        return 0
-    return 1 if up >= down else -1
+    return int(change_signs(d[None], delta, area)[0])
+
+
+def change_signs(d: np.ndarray, delta: float = FLASH_DELTA, area: float = FLASH_AREA) -> np.ndarray:
+    """change_sign をフレームごとにまとめて計算する。d は (フレーム数, …) のブロックごとの差。"""
+    flat = d.reshape(len(d), -1)
+    up, down = (flat >= delta).mean(axis=1), (flat <= -delta).mean(axis=1)
+    sign = np.where(up >= down, 1, -1).astype(np.int8)
+    sign[np.maximum(up, down) < area] = 0
+    return sign
 
 
 def transitions(lum: np.ndarray) -> np.ndarray:
@@ -102,7 +108,7 @@ def transitions(lum: np.ndarray) -> np.ndarray:
     raw = np.zeros(n, dtype=np.int8)
     if n > 1:
         d = np.diff(block_means(lum), axis=0)
-        raw[1:] = [change_sign(x) for x in d]
+        raw[1:] = change_signs(d)
     out = raw.copy()
     out[1:][raw[1:] == raw[:-1]] = 0
     return out

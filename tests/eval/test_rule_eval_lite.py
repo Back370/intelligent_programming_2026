@@ -1,0 +1,164 @@
+"""軽量版ルール評価 (EVL-02) のテスト。映像を作らないので CI で動かす。"""
+
+import copy
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.eval import sample_videos as S
+from src.eval.rule_eval_lite import FPS, LiteEvaluator
+from src.extract.check import schema_errors
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+
+
+@pytest.fixture(scope="module")
+def envelope():
+    return json.loads((EXAMPLES / "cue_envelope_example.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return json.loads((EXAMPLES / "clip_catalog_example.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def lite(envelope, catalog):
+    curves = S.synth_curves(envelope["cue_sheet"], envelope["song_id"])
+    return LiteEvaluator(curves, catalog)
+
+
+def one_clip_sheet(sheet, clip, speed=1, preset_effects=(), preset="plain"):
+    """すべての cue を同じ素材・速さ・加工にしたキューシート。"""
+    out = copy.deepcopy(sheet)
+    for sec in out["sections"]:
+        for cue in sec["cues"]:
+            cue.update(clip=clip, speed=speed, effect_preset=preset, effects=list(preset_effects))
+            cue["transition"] = {"type": "none", "beats": 0}
+    return out
+
+
+def test_score_matches_schema_and_is_fast(lite, envelope):
+    lite(envelope)  # 1 回目は numpy の準備が入るので測らない
+    t = time.perf_counter()
+    score = lite(envelope)
+    elapsed = time.perf_counter() - t
+    assert schema_errors(score, "score.schema.json") == []
+    assert score["song_id"] == envelope["song_id"]
+    assert elapsed < 0.1  # 92 秒の曲。手元では約 15ms
+
+
+def test_accepts_bare_cue_sheet(lite, envelope):
+    a = lite(envelope)
+    b = lite(envelope["cue_sheet"])
+    assert a["total"] == b["total"]
+    assert lite.total(envelope["cue_sheet"]) == a["total"]
+
+
+def test_deterministic(lite, envelope):
+    f1 = lite.features(envelope["cue_sheet"])
+    f2 = lite.features(envelope["cue_sheet"])
+    assert np.array_equal(f1.change, f2.change)
+
+
+def test_plain_clip_keeps_catalog_brightness_and_motion_scales_with_speed(lite, envelope, catalog):
+    sheet = envelope["cue_sheet"]
+    clip = catalog["clips"][0]
+    slow = lite.features(one_clip_sheet(sheet, clip["id"], speed=1))
+    fast = lite.features(one_clip_sheet(sheet, clip["id"], speed=2))
+    assert np.allclose(slow.bright, clip["brightness"])
+    assert np.allclose(fast.motion, 2 * slow.motion)
+    assert slow.flashes.sum() == 0
+
+
+def test_kick_brightness_lights_up_on_kicks(lite, envelope):
+    sheet = one_clip_sheet(
+        envelope["cue_sheet"],
+        "laser_sweep_01",
+        preset="kick_pulse",
+        preset_effects=[{"type": "brightness", "driver": "kick", "amount": 0.4}],
+    )
+    video = lite.features(sheet)
+    kick = np.asarray(lite.curves["kick"])
+    assert np.corrcoef(video.bright, kick)[0, 1] > 0.9
+
+
+def test_reacting_to_kicks_raises_sync(lite, envelope):
+    plain = one_clip_sheet(envelope["cue_sheet"], "laser_sweep_01")
+    pulse = one_clip_sheet(
+        envelope["cue_sheet"],
+        "laser_sweep_01",
+        preset="kick_pulse",
+        preset_effects=[{"type": "brightness", "driver": "kick", "amount": 0.4}],
+    )
+    assert lite(pulse)["metrics"]["sync"] > lite(plain)["metrics"]["sync"] + 0.3
+
+
+def test_strobe_flashes_are_capped_like_the_render_guard(lite, envelope):
+    sheet = one_clip_sheet(
+        envelope["cue_sheet"],
+        "particles_drift_01",  # 暗い素材 (明るい素材では白に近づけても点滅にならない)
+        preset="kick_strobe",
+        preset_effects=[{"type": "strobe", "driver": "kick", "amount": 0.6}],
+    )
+    video = lite.features(sheet)
+    assert video.flashes.sum() > 0
+    window = np.convolve(video.flashes, np.ones(FPS, dtype=int))
+    assert window.max() <= 2
+
+
+def test_cut_and_glitch_add_change(lite, envelope):
+    sheet = envelope["cue_sheet"]
+    video = lite.features(sheet)
+    bar_sec = sheet["global"]["bar_sec"]
+    cut_frame = int(round(16 * bar_sec * FPS))  # 小節 16: cut で laser_sweep_01 に変わる
+    assert video.change[cut_frame] >= 0.2
+    glitch_frame = int(round(20 * bar_sec * FPS))  # 小節 20: glitch で strobe_hit_01 に変わる
+    beat = int(round(60 / sheet["global"]["bpm"] * FPS))
+    assert video.change[glitch_frame : glitch_frame + beat].min() >= 0.09
+
+
+def test_energy_matched_plan_beats_reversed_plan(lite, envelope, catalog):
+    """曲が盛り上がるところで動きの大きい素材を使う案のほうが、逆の案より点が高い。"""
+    sheet = envelope["cue_sheet"]
+    by_motion = sorted(catalog["clips"], key=lambda c: c["motion"])
+    calm, busy = by_motion[0]["id"], by_motion[-2]["id"]
+    loud = {"build", "drop"}
+
+    def plan(loud_clip, quiet_clip):
+        out = copy.deepcopy(sheet)
+        for sec in out["sections"]:
+            for cue in sec["cues"]:
+                cue["clip"] = loud_clip if sec["label"] in loud else quiet_clip
+                cue["speed"] = 1
+                cue["effect_preset"] = "kick_pulse"
+                cue["effects"] = [{"type": "brightness", "driver": "kick", "amount": 0.4}]
+        return out
+
+    good = lite(plan(busy, calm))
+    bad = lite(plan(calm, busy))
+    assert good["metrics"]["arc"] > bad["metrics"]["arc"]
+    assert good["total"] > bad["total"]
+
+
+def test_agreement_stats():
+    from src.eval.compare_lite import agreement
+
+    def score(total, passed, **m):
+        metrics = dict.fromkeys(("sync", "arc", "variety", "calm", "exposure"), 0.5) | m
+        return {"total": total, "pass": passed, "metrics": metrics}
+
+    pairs = [
+        (score(0.5, False, arc=0.1), score(0.55, False, arc=0.3)),
+        (score(0.6, False, arc=0.2), score(0.66, True, arc=0.4)),
+        (score(0.8, True, arc=0.9), score(0.85, True, arc=0.95)),
+    ]
+    out = agreement(pairs)
+    assert out["n"] == 3
+    assert out["total"]["pearson"] > 0.99 and out["total"]["spearman"] == 1.0
+    assert out["total"]["mean_diff"] == pytest.approx(0.053, abs=1e-3)
+    assert out["sync"]["pearson"] is None  # どちらも一定なら相関は出さない
+    assert out["pass_agree"] == pytest.approx(2 / 3, abs=1e-3)
