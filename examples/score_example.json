@@ -1,0 +1,77 @@
+{
+  "schema_version": "score-2",
+  "scoring_version": "w-v2",
+  "song_id": "3f2a9c1b7d4e",
+  "run_id": "20261214-153012-a1b2",
+  "hard_ok": true,
+  "pass": true,
+  "total": 0.924,
+  "metrics": {
+    "sync": 0.845,
+    "arc": 0.885,
+    "variety": 0.984,
+    "calm": 1.0,
+    "exposure": 1.0,
+    "flash_rate_max": 0.5,
+    "lag_ms": 0.0
+  },
+  "issues": [
+    {
+      "section": "s2",
+      "metric": "sync",
+      "value": 0.24,
+      "target": ">=0.70",
+      "note": "盛り上がる区間なのに、映像の変化が拍とそろっていません（キック一致率 5%、最も反応している音は hihat）"
+    }
+  ],
+  "sections": [
+    {
+      "id": "s2",
+      "label": "drop",
+      "music_rel_energy": 1.0,
+      "visual_intensity": 0.75,
+      "sync": 0.82,
+      "calm": 1.0,
+      "flash_max": 0.5,
+      "reactivity": {
+        "kick": 0.73,
+        "snare": 0.4,
+        "hihat": 0.12,
+        "low": 0.6,
+        "high": 0.3,
+        "rms": 0.78
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "bar": 16,
+      "start_sec": 29.99,
+      "music_energy": 1.0,
+      "visual_intensity": 0.76,
+      "hit_precision": 1.0,
+      "hit_recall": 1.0,
+      "cuts": 0,
+      "cut_allow": 2.5,
+      "flash_per_sec": 0.5
+    }
+  ],
+  "llm_judge": {
+    "judge_version": "judge-v1",
+    "mode": "pairwise",
+    "score": 0.68,
+    "criteria": {
+      "mood_fit": 0.7,
+      "story": 0.6,
+      "freshness": 0.75
+    },
+    "reason": "ドロップでレーザーに切り替わり、曲の盛り上がりと映像の勢いが合っている"
+  },
+  "reward": {
+    "rule": 0.924,
+    "llm": 0.68,
+    "alpha": 0.7,
+    "value": 0.851,
+    "source": "real"
+  }
+}
