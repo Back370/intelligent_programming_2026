@@ -25,8 +25,8 @@ def test_catalog_version_is_taken_from_catalog(brief, catalog):
     assert make_cue_document(brief, catalog["clips"], "rule", RUN_ID)["catalog_version"] == "cat-v1"
 
 
-def test_rl_is_not_implemented_yet(brief, catalog):
-    with pytest.raises(NotImplementedError):
+def test_rl_needs_model(brief, catalog):
+    with pytest.raises(ValueError, match="--model"):
         make_cue_document(brief, catalog, "rl", RUN_ID)
 
 

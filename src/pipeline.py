@@ -46,12 +46,19 @@ def extract(audio_path: Path, song_dir: Path) -> tuple[Path, Path]:
     return extract_params(audio_path, song_dir)
 
 
-def plan(brief_path: Path, catalog_path: Path, run_dir: Path, planner: str) -> Path:
+def plan(
+    brief_path: Path,
+    catalog_path: Path,
+    run_dir: Path,
+    planner: str,
+    model_path: Path | None = None,
+) -> Path:
     """② cue.json (cue-envelope-2) を run_dir に書き、そのパスを返す。担当: A。
 
     `run_id` は `run_dir.name`、`song_id` は brief.json の値を使う。
+    planner=rl のときは学習した方策 (models/<version>/<checkpoint>.zip) を model_path で渡す。
     """
-    return write_cue(brief_path, catalog_path, run_dir, planner)
+    return write_cue(brief_path, catalog_path, run_dir, planner, model_path=model_path)
 
 
 def render(cue_path: Path, curves_path: Path, run_dir: Path) -> Path:
@@ -72,6 +79,7 @@ def run(
     planner: str = "rule",
     data_dir: Path = DATA_DIR,
     catalog_path: Path = CATALOG_PATH,
+    model_path: Path | None = None,
 ) -> None:
     """音声ファイル 1 つを ①→②→③→⑤ に通す。"""
     if planner not in PLANNERS:
@@ -81,7 +89,7 @@ def run(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     brief_path, curves_path = extract(audio_path, song_dir)
-    cue_path = plan(brief_path, catalog_path, run_dir, planner)
+    cue_path = plan(brief_path, catalog_path, run_dir, planner, model_path)
     frames_path = render(cue_path, curves_path, run_dir)
     play(frames_path, audio_path)
 
@@ -92,8 +100,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--planner", choices=PLANNERS, default="rule", help="演出の計画を立てる方策"
     )
+    parser.add_argument("--model", type=Path, default=None, help="rl のときの学習した方策")
     args = parser.parse_args(argv)
-    run(args.audio, planner=args.planner)
+    run(args.audio, planner=args.planner, model_path=args.model)
 
 
 if __name__ == "__main__":

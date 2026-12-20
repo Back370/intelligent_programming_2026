@@ -10,6 +10,7 @@ pytest.importorskip("sb3_contrib")
 from src.eval.sample_videos import synth_curves  # noqa: E402
 from src.policy.baselines import rule_policy, run_episode  # noqa: E402
 from src.policy.env import CueSheetEnv  # noqa: E402
+from src.policy.plan import make_cue_document  # noqa: E402
 from src.policy.ppo import (  # noqa: E402
     PPOPolicy,
     checkpoint_name,
@@ -17,9 +18,11 @@ from src.policy.ppo import (  # noqa: E402
     policy_info,
 )
 from src.policy.train_ppo import train  # noqa: E402
+from src.policy.validate_cue import validate_cue_document  # noqa: E402
 from src.reward.log import schema_errors  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+RUN_ID = "20261220-120000-a1b2"
 
 
 @pytest.mark.parametrize("steps, name", [(200_000, "200k"), (4096, "4096"), (0, "0k")])
@@ -109,6 +112,17 @@ def test_train_writes_rollout_logs(trained):
         assert record["policy"]["version"] == "ppo-test"
         assert record["score"]["reward"]["source"] == "proxy"
     assert [r["episode"] for r in lines] == list(range(10, 10 * len(lines) + 1, 10))
+
+
+def test_trained_policy_writes_valid_cue(trained, brief, catalog):
+    path, _ = trained
+    doc = make_cue_document(brief, catalog, "rl", RUN_ID, model_path=path)
+
+    assert validate_cue_document(doc, brief=brief, catalog=catalog) == []
+    assert doc["policy"] == {"algo": "MaskablePPO", "version": "ppo-test", "checkpoint": "2048"}
+    # 確率が最も高い行動を選ぶので、同じ曲なら毎回同じキューシートになる
+    again = make_cue_document(brief, catalog, "rl", RUN_ID, model_path=path)
+    assert again["cue_sheet"] == doc["cue_sheet"]
 
 
 def test_policy_never_picks_masked_action(trained, brief, catalog):
