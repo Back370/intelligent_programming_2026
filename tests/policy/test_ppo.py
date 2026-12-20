@@ -1,0 +1,123 @@
+"""学習した方策 (POL-03)。sb3-contrib と PyTorch は CI に入れていないので、ないときは飛ばす。"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("sb3_contrib")
+
+from src.eval.sample_videos import synth_curves  # noqa: E402
+from src.policy.baselines import rule_policy, run_episode  # noqa: E402
+from src.policy.env import CueSheetEnv  # noqa: E402
+from src.policy.ppo import (  # noqa: E402
+    PPOPolicy,
+    checkpoint_name,
+    load_songs,
+    policy_info,
+)
+from src.policy.train_ppo import train  # noqa: E402
+from src.reward.log import schema_errors  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("steps, name", [(200_000, "200k"), (4096, "4096"), (0, "0k")])
+def test_checkpoint_name(steps, name):
+    assert checkpoint_name(steps) == name
+
+
+def test_policy_info_comes_from_path():
+    assert policy_info(Path("models/ppo-v1/200k.zip")) == {
+        "algo": "MaskablePPO",
+        "version": "ppo-v1",
+        "checkpoint": "200k",
+    }
+
+
+def _write(path: Path, doc: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def catalog() -> dict:
+    return json.loads((ROOT / "catalog" / "clip_catalog.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def data_dir(tmp_path_factory, brief, catalog) -> Path:
+    """brief.json と curves.json のある曲 2 つと、curves.json のない曲 1 つ。"""
+    root = tmp_path_factory.mktemp("data")
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+    for song_id in ("aaaaaaaaaaaa", "bbbbbbbbbbbb"):
+        _write(root / song_id / "brief.json", {**brief, "song_id": song_id})
+        _write(root / song_id / "curves.json", synth_curves(sheet, song_id=song_id))
+    _write(root / "cccccccccccc" / "brief.json", {**brief, "song_id": "cccccccccccc"})
+    return root
+
+
+@pytest.fixture(scope="module")
+def brief() -> dict:
+    return json.loads((ROOT / "examples" / "brief_example.json").read_text(encoding="utf-8"))
+
+
+def test_load_songs_skips_incomplete(data_dir):
+    briefs, curves = load_songs(data_dir)
+    assert [b["song_id"] for b in briefs] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]
+    assert [c["song_id"] for c in curves] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]
+
+
+def test_load_songs_by_id(data_dir):
+    briefs, _ = load_songs(data_dir, ["bbbbbbbbbbbb"])
+    assert [b["song_id"] for b in briefs] == ["bbbbbbbbbbbb"]
+    with pytest.raises(FileNotFoundError, match="cccccccccccc"):
+        load_songs(data_dir, ["cccccccccccc"])
+
+
+@pytest.fixture(scope="module")
+def trained(tmp_path_factory, data_dir) -> tuple[Path, Path]:
+    """1 回だけ方策を更新する短い学習 (2048 ステップ)。(学習した方策, ログの置き場所) を返す。"""
+    out = tmp_path_factory.mktemp("train")
+    path = train(
+        data_dir,
+        ROOT / "catalog" / "clip_catalog.json",
+        steps=2048,
+        version="ppo-test",
+        save_every=1024,
+        log_every=10,
+        models_dir=out / "models",
+        logs_dir=out / "logs",
+    )
+    return path, out / "logs"
+
+
+def test_train_saves_checkpoints(trained):
+    path, _ = trained
+    assert path.name == "2048.zip"
+    assert sorted(p.name for p in path.parent.iterdir()) == ["1024.zip", "2048.zip"]
+
+
+def test_train_writes_rollout_logs(trained):
+    _, logs_dir = trained
+    lines = [json.loads(line) for f in logs_dir.iterdir() for line in f.read_text().splitlines()]
+
+    assert lines, "10 エピソードごとに 1 行残るはず"
+    for record in lines:
+        assert schema_errors(record, "log.schema.json") == []
+        assert (record["phase"], record["planner"]) == ("rollout", "rl")
+        assert record["policy"]["version"] == "ppo-test"
+        assert record["score"]["reward"]["source"] == "proxy"
+    assert [r["episode"] for r in lines] == list(range(10, 10 * len(lines) + 1, 10))
+
+
+def test_policy_never_picks_masked_action(trained, brief, catalog):
+    # 学習した方策でも、マスクされた行動を選ぶと環境が止める
+    policy = PPOPolicy(trained[0])
+    env = CueSheetEnv(brief, catalog)
+    env.reset(seed=0, options={"brief_index": 0})
+    terminated = False
+    while not terminated:
+        action = policy(env)
+        assert all(mask[a] for mask, a in zip(env.masks(), action, strict=True))
+        _, _, terminated, _, _ = env.step(action)
