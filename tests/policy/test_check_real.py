@@ -13,6 +13,13 @@ def test_order_agreement_all_agree():
     assert order_agreement([0.9, 0.5, 0.1], [0.8, 0.6, 0.2]) == 1.0
 
 
+def test_order_agreement_is_json_serializable():
+    # numpy の数のままだと、照合の結果を JSON で表示できない
+    value = order_agreement([0.9, 0.5, 0.1], [0.8, 0.6, 0.2])
+    assert type(value) is float
+    assert json.dumps({"ok": value >= 0.7}) == '{"ok": true}'
+
+
 def test_order_agreement_reversed():
     assert order_agreement([0.9, 0.5, 0.1], [0.1, 0.5, 0.9]) == 0.0
 

@@ -51,8 +51,8 @@ def order_agreement(real: list[float], proxy: list[float]) -> float | None:
         if real[i] == real[j]:
             continue
         total += 1
-        agree += np.sign(real[i] - real[j]) == np.sign(proxy[i] - proxy[j])
-    return round(agree / total, 3) if total else None
+        agree += int(np.sign(real[i] - real[j]) == np.sign(proxy[i] - proxy[j]))
+    return round(agree / total, 3) if total else None  # JSON に書けるよう Python の数で返す
 
 
 def _run_id() -> str:
