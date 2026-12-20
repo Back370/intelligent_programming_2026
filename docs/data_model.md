@@ -241,8 +241,11 @@ python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/
 | `hard_ok` | 門番 (構成・点滅) を通過したか。`false` なら報酬は 0 |
 | `pass` | 合格 (門番を通過、かつ `total` ≥ 0.65、かつ各指標 ≥ 0.40) |
 | `issues` | 人が読む診断。差し戻しは廃止したが、デバッグと検証に使う |
-| `sections[].reactivity` | 区間ごとに、映像がどの音に反応しているか (相関) |
-| `timeline` | 小節ごとの曲のエネルギー・映像の強さ・キック一致率・切替回数・点滅回数 |
+| `metrics.lag_ms` | 映像全体の遅れ (正 = 映像が遅い)。キックとの相関が弱い (映像がキックに反応していない) ときは 0 |
+| `issues[].metric` | `sync` / `arc` / `calm` / `exposure` / `flash_rate_max` / `structure` (構成の検査) |
+| `sections[]` | キューシートの区間ごと (区間の順)。`music_rel_energy` (曲の相対エネルギー)・`visual_intensity` (映像の強さ)・`sync`・`calm`・`flash_max` (1 秒あたりの点滅の最大) |
+| `sections[].reactivity` | 区間ごとに、映像がどの音に反応しているか (相関、−1〜1)。`kick` / `snare` / `hihat` は映像の変化の勢い、`low` / `high` / `rms` は映像の明るさ・強さとの相関 |
+| `timeline[]` | 小節ごと (小節の順)。`music_energy`・`visual_intensity`・`hit_precision` (映像の変化の山のうち拍か裏拍に乗っている割合)・`hit_recall` (キックのうち映像の変化の山がある割合)・`cuts` (切替の回数)・`cut_allow` (許容)・`flash_per_sec` |
 | `llm_judge.score` | 同じ曲の他の案に対する勝率 (0〜1)。`criteria` に書けるのは `mood_fit` / `story` / `freshness` だけ |
 | `reward.rule` / `reward.llm` | 合成に使った `total` と `llm_judge.score`。α = 1 (ルールのみ) のときと、門番を通らず審査役に見せなかったときは `llm` を `null` にする |
 | `reward.value` | α × `rule` + (1 − α) × `llm` (小数 3 桁)。`hard_ok` が `false` なら 0 |
@@ -250,9 +253,18 @@ python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/
 
 指標の重みと計算方法は [`architecture.md`](architecture.md) §6。
 
-スキーマは `schemas/score.schema.json`、例は `examples/score_example.json`。🅰 の `llm_judge` / `reward` は項目を固定している。🅱 のルール部分は必須の項目だけを決めてあり、`sections[]` / `timeline[]` の細部は rule_eval.py の実際の出力に合わせて EVL-01 で締める。
+スキーマは `schemas/score.schema.json`、例は `examples/score_example.json`。
 
 `reward` は `src/reward/combine.py` で合成し、`src/reward/record.py` で score.json に書き込む (ログへの追記も同時に行う。§5)。
+
+使い方 (④):
+
+```bash
+python -m src.eval.rule_eval data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json
+# → data/<song_id>/<run_id>/score.json (ルール部分。スキーマの検査を通したものだけ書く)
+```
+
+コードからは `src.eval.rule_eval.score_run(run_dir, curves_path)`。映像を測るのに opencv-python を使う。
 
 ---
 
