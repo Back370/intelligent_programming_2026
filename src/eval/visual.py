@@ -24,8 +24,27 @@ FLASH_AREA = 0.25
 FLASH_GRID = (6, 8)
 """輝度を比べるブロックの数 (縦, 横)。160×120 なら 1 ブロック 20×20 ピクセル。"""
 FLASH_LIMIT_PER_SEC = 3.0
+ANALYSIS_SIZE = (160, 120)
+"""ルール評価と点滅のガードが映像を測る大きさ (幅, 高さ)。"""
 
 _LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+
+def decode_jpeg_for_analysis(data: bytes) -> np.ndarray:
+    """JPEG のバイト列を、測る大きさ (ANALYSIS_SIZE) の RGB にする。
+
+    ルール評価 (frames.json の JPEG を読む) とレンダラの点滅のガード (書き出す前に同じ JPEG に
+    して測る) で同じ読み方をする。JPEG の誤差で明るさの変化が閾値の上下に分かれ、
+    ガードと評価で点滅の数がずれないようにするため。
+    """
+    import cv2
+
+    img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+    if img is None:
+        raise ValueError("JPEG として読めない")
+    if (img.shape[1], img.shape[0]) != ANALYSIS_SIZE:
+        img = cv2.resize(img, ANALYSIS_SIZE, interpolation=cv2.INTER_AREA)
+    return np.ascontiguousarray(img[:, :, ::-1])
 
 
 def luma(frames: np.ndarray) -> np.ndarray:
