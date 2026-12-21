@@ -91,3 +91,15 @@ def test_random_policy_is_reproducible_with_seed(brief, catalog):
     ]
 
     assert sheets[0] == sheets[1]
+
+
+def test_rule_policy_avoids_clip_too_flashy_for_target_speed():
+    """盛り上がる区間 (狙いは 2 倍速) では、2 倍速で点滅の上限を超える素材を避ける。"""
+    # strobe_hit_01 (motion 0.95) は 2 倍速で 1 秒 4 回、laser_sweep_01 (motion 0.9) は 0.8 回
+    brief = make_brief([make_section("s0", "drop", 0, 7, 0.95)])
+    catalog = [dict(c) for c in CLIPS if c["id"] in {"strobe_hit_01", "laser_sweep_01"}]
+
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+
+    cue = sheet["sections"][0]["cues"][0]
+    assert (cue["clip"], cue["speed"]) == ("laser_sweep_01", 2)
