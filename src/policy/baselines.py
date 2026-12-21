@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 import numpy as np
 
+from src import trace
 from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
 from src.policy.env import CueSheetEnv
 
@@ -22,12 +23,30 @@ Policy = Callable[[CueSheetEnv], list[int]]
 
 
 def run_episode(env: CueSheetEnv, policy: Policy, seed: int | None = None) -> dict:
-    """方策で 1 曲ぶんのキューシートを書く。env は 1 曲だけを持つものを渡す。"""
+    """方策で 1 曲ぶんのキューシートを書く。env は 1 曲だけを持つものを渡す。
+
+    記録しているとき (src/trace.py) は、ステップごとに状態・行動マスク・観測・選んだ行動・
+    できた cue・報酬と、方策が trace.note() で残した内訳を 1 行に書く。
+    """
     env.reset(seed=seed, options={"brief_index": 0})
+    _record_candidates(trace.take_notes())
     terminated = False
     while not terminated:
-        _, _, terminated, _, _ = env.step(policy(env))
+        state = env.debug_state() if trace.active() else None
+        action = policy(env)
+        _, _, terminated, _, info = env.step(action)
+        if state is not None:
+            notes = trace.take_notes()
+            entered = notes.pop("section_candidates", None)
+            trace.record("step", **state, action=[int(a) for a in action], cue=info["cue"], **notes)
+            _record_candidates({"section_candidates": entered})
     return env.cue_sheet()
+
+
+def _record_candidates(notes: dict) -> None:
+    """新しい区間に入ったとき env が note に置いた候補を、1 行に書く。"""
+    if notes.get("section_candidates"):
+        trace.record("section_candidates", **notes["section_candidates"])
 
 
 class RandomPolicy:
@@ -100,15 +119,28 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
     in_section = env.phrase.bar != section["bars"][0]
     if in_section and env.run_clip in ids and env.bars_since_switch < HOLD_BARS:
         clip_i = allowed[ids.index(env.run_clip)]  # 区間の途中では、しばらく同じ素材を続ける
+        why = f"区間の途中で、同じ素材がまだ {HOLD_BARS} 小節未満なので続ける"
     elif in_section and len(allowed) > 1 and ids[0] == env.run_clip:
         clip_i = allowed[1]  # 長く続いたので、次に合う素材に変える
+        why = f"同じ素材が {HOLD_BARS} 小節以上続いたので、次に合う素材に変える"
     else:
         clip_i = allowed[0]  # 区間の頭では、区間に最も合う素材を選び直す
+        why = "区間に最も合う素材 (区間の頭か、前の素材が選べない)"
 
     speed_i = _nearest_allowed(speed_mask, SPEEDS.index(_target_speed(energy)))
     preset = PRESET_NAMES.index(LABEL_PRESETS[label])
     preset_i = preset if preset_mask[preset] else PRESET_NAMES.index("plain")
     transition_i = _nearest_allowed(
         transition_mask, TRANSITION_NAMES.index(LABEL_TRANSITIONS[label])
+    )
+    trace.note(
+        rule={
+            "clip_reason": why,
+            "clip_mismatch": {ids[k]: mismatch(i) for k, i in enumerate(allowed)},
+            "target_speed": _target_speed(energy),
+            "wanted_preset": LABEL_PRESETS[label],
+            "preset_allowed": bool(preset_mask[preset]),
+            "wanted_transition": LABEL_TRANSITIONS[label],
+        }
     )
     return [int(clip_i), speed_i, preset_i, transition_i]

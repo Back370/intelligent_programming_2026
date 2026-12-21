@@ -323,3 +323,11 @@ def test_potential_gets_partial_sheet_and_shapes_reward(brief, catalog):
     assert rewards[1] == pytest.approx(0.5 * 0.08 - 0.04)
     assert rewards[-1] == pytest.approx(0 - seen[-1] / 100)  # 曲の終わりの Φ は 0
     assert info["episode_reward"] == 0.0
+
+
+def test_observation_names_match_observation():
+    from src.policy.env import OBS_DIM, observation_names
+
+    names = observation_names()
+    assert len(names) == OBS_DIM
+    assert len(set(names)) == OBS_DIM

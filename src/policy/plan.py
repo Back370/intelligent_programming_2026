@@ -10,7 +10,7 @@ planner=rl は学習した方策 (models/<version>/<checkpoint>.zip、src/policy
 使い方:
     python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ \\
         [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>] \\
-        [--curves data/<song_id>/curves.json]
+        [--curves data/<song_id>/curves.json] [--trace data/<song_id>/<run_id>/trace/]
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import argparse
 import json
 from pathlib import Path
 
+from src import trace
 from src.policy.baselines import Policy, RandomPolicy, rule_policy, run_episode
 from src.policy.env import CueSheetEnv
 from src.policy.validate_cue import validate_cue_document
@@ -69,7 +70,29 @@ def make_cue_document(
     if planner == "rl" and curves is None:
         raise ValueError("planner=rl には curves.json が要る (学習したときと同じ観測にするため)")
     policy, info = _policy(planner, seed, model_path)
+    trace.record(
+        "start",
+        song_id=brief["song_id"],
+        run_id=run_id,
+        planner=planner,
+        policy=info,
+        seed=seed,
+        model=model_path,
+        catalog_version=catalog_version(catalog),
+        has_curves=curves is not None,
+        n_sections=len(brief["sections"]),
+        n_bars=brief["n_bars"],
+    )
     sheet = run_episode(CueSheetEnv(brief, catalog, curves=curves), policy, seed=seed)
+    if trace.active():
+        cues = [c for sec in sheet["sections"] for c in sec["cues"]]
+        trace.record(
+            "done",
+            n_cues=len(cues),
+            n_switches=sum(c["transition"]["type"] != "none" for c in cues),
+            clips=sorted({c["clip"] for c in cues}),
+            presets=sorted({c["effect_preset"] for c in cues}),
+        )
     doc = {
         "schema_version": "cue-envelope-2",
         "song_id": brief["song_id"],
@@ -80,6 +103,7 @@ def make_cue_document(
         "cue_sheet": sheet,
     }
     errors = validate_cue_document(doc, brief=brief, catalog=catalog)
+    trace.record("check", errors=errors)
     if errors:
         raise ValueError("書いたキューシートが検査を通らない:\n" + "\n".join(errors))
     return doc
@@ -115,6 +139,8 @@ def write_cue(
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "cue.json"
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    trace.record("written", cue=path, curves=curves_path if curves is not None else None)
+    trace.output("cue", path)
     return path
 
 
@@ -129,16 +155,20 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--curves", type=Path, default=None, help="curves.json (省略すると brief.json の隣)"
     )
-    args = parser.parse_args(argv)
-    path = write_cue(
-        args.brief,
-        args.catalog,
-        args.run_dir,
-        args.planner,
-        seed=args.seed,
-        model_path=args.model,
-        curves_path=args.curves,
+    parser.add_argument(
+        "--trace", type=Path, default=None, help="実行の記録 (src/trace.py) を残すフォルダ"
     )
+    args = parser.parse_args(argv)
+    with trace.recording(args.trace, meta=vars(args)), trace.stage("plan"):
+        path = write_cue(
+            args.brief,
+            args.catalog,
+            args.run_dir,
+            args.planner,
+            seed=args.seed,
+            model_path=args.model,
+            curves_path=args.curves,
+        )
     print(path)
 
 

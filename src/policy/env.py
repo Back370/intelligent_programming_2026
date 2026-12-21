@@ -45,6 +45,7 @@ from dataclasses import dataclass
 import gymnasium as gym
 import numpy as np
 
+from src import trace
 from src.policy.actions import (
     ACTION_NVEC,
     CATEGORIES,
@@ -283,6 +284,29 @@ _CANDIDATE_DIM = 4 + len(CATEGORIES) + 1
 OBS_DIM = _SECTION_DIM + _OUTLOOK_DIM + _PHRASE_DIM + _CONTEXT_DIM + N_CANDIDATES * _CANDIDATE_DIM
 
 
+def observation_names() -> list[str]:
+    """観測の各次元の名前 (_observe と同じ並び)。記録 (src/trace.py) で観測を読めるようにする。"""
+    names = [f"section.{k}" for k in ("energy", "low", "high", "brightness", "density")]
+    names += [f"section.trend={t}" for t in TRENDS]
+    names += [f"section.label={x}" for x in LABELS]
+    names += ["outlook.prev_energy", "outlook.has_prev"]
+    names += [f"outlook.next_label={x}" for x in LABELS]
+    names += ["outlook.energy_vs_top", "outlook.energy_rank"]
+    names += ["outlook.peak_ahead_energy", "outlook.bars_to_peak_ahead"]
+    names += [f"phrase.energy_bar{k}" for k in range(PHRASE_BARS)]
+    names += [f"phrase.{d}" for d in DRUMS]
+    names += ["context.song_pos", "context.section_pos"]
+    names += ["context.next_energy", "context.has_next"]
+    names += [f"context.prev_category={c}" for c in CATEGORIES]
+    names += [f"context.prev_preset={x}" for x in PRESET_NAMES]
+    names += ["context.bars_since_switch", "context.phrase_len"]
+    for i in range(N_CANDIDATES):
+        names += [f"cand{i}.{k}" for k in ("present", "motion", "brightness", "flash")]
+        names += [f"cand{i}.category={c}" for c in CATEGORIES]
+        names += [f"cand{i}.is_prev"]
+    return names
+
+
 class CueSheetEnv(gym.Env):
     """キューシートを 1 フレーズずつ書く環境。
 
@@ -424,8 +448,11 @@ class CueSheetEnv(gym.Env):
             potential = (
                 0.0 if terminated else float(self.potential_fn(self._partial_sheet(), self.brief))
             )
-            reward += self.gamma * potential - self._potential
+            shaping = self.gamma * potential - self._potential
+            trace.note(potential=potential, shaping=shaping)
+            reward += shaping
             self._potential = potential
+        trace.note(episode_reward=episode_reward, reward=reward)
         if terminated:
             obs = np.zeros(OBS_DIM, dtype=np.float32)
         else:
@@ -498,6 +525,8 @@ class CueSheetEnv(gym.Env):
             # 前の素材を続けるしかない場面では、候補に前の素材を入れる
             candidates = [self._clips_by_id[forced], *candidates[: N_CANDIDATES - 1]]
         self.candidates = candidates
+        if trace.active():
+            self._trace_candidates(sec, forced)
         self._sections_out.append(
             {
                 "id": sec["id"],
@@ -508,6 +537,69 @@ class CueSheetEnv(gym.Env):
                 "cues": [],
             }
         )
+
+    def _trace_candidates(self, sec: dict, forced: str | None) -> None:
+        """区間の候補と、カタログの中で合う順の上位 (合わなさの内訳つき) を記録する。"""
+        ranks = brightness_ranks(self.clips)
+
+        def detail(c: dict) -> dict:
+            return {
+                "id": c["id"],
+                "category": c["category"],
+                "mismatch": clip_mismatch(sec, c, ranks[c["id"]]),
+                "motion_vs_energy": abs(c["motion"] - sec["energy"]),
+                "change_vs_density": abs(c["change"] - sec["density"]) if "change" in c else None,
+                "brightness_rank_vs_brightness": abs(ranks[c["id"]] - sec["brightness"]),
+                "flash": c.get("flash", 0.0),
+            }
+
+        ranked = sorted(self.clips, key=lambda c: (clip_mismatch(sec, c, ranks[c["id"]]), c["id"]))
+        # ステップの行 (baselines.py の run_episode) のあとに書くため、いったん note に置く
+        trace.note(
+            section_candidates=dict(
+                section=sec["id"],
+                label=sec["label"],
+                section_values={k: sec[k] for k in ("energy", "density", "brightness", "trend")},
+                forced_clip=forced,
+                candidates=[detail(c) for c in self.candidates],
+                top_in_catalog=[detail(c) for c in ranked[:12]],
+                note=f"合わなさ = |motion − energy| + {CHANGE_WEIGHT} × |change − density| + "
+                f"{BRIGHTNESS_WEIGHT} × |明るさの順位 − brightness|。同じカテゴリは "
+                f"{MAX_PER_CATEGORY} 本まで",
+            )
+        )
+
+    def debug_state(self) -> dict:
+        """記録 (src/trace.py) 用の、いまのフレーズを決める前の状態。"""
+        phrase, sec = self.phrase, self.section
+        names = (
+            [c["id"] for c in self.candidates],
+            [str(x) for x in SPEEDS],
+            list(PRESET_NAMES),
+            list(TRANSITION_NAMES),
+        )
+        allowed = {
+            dim: [n for n, ok in zip(choices, mask, strict=False) if ok]
+            for dim, choices, mask in zip(
+                ("clip", "speed", "preset", "transition"), names, self.masks(), strict=True
+            )
+        }
+        obs = self._observe()
+        return {
+            "step": self._t,
+            "phrase": {
+                "section": sec["id"],
+                "label": sec["label"],
+                "bar": phrase.bar,
+                "n_bars": phrase.n_bars,
+                "tail_bars": phrase.tail_bars,
+            },
+            "prev_clip": self._run_clip,
+            "bars_since_switch": self._run_bars,
+            "forced_clip": self._forced_clip(),
+            "allowed": allowed,
+            "observation": dict(zip(observation_names(), obs.tolist(), strict=True)),
+        }
 
     def _forced_clip(self) -> str | None:
         """同じ素材を 2 小節以上続ける決まりのために、前の素材を続けるしかないときはその id。"""
