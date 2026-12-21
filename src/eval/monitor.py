@@ -182,8 +182,10 @@ def report(data_dir: Path, catalog: dict, use_lite: bool = False) -> dict:
     for key, items in sorted(groups.items()):
         summary = summarize([env for _, env in items], catalog)
         if use_lite:
+            from src.eval.clip_profiles import load_profiles
             from src.eval.rule_eval_lite import LiteEvaluator
 
+            profiles = load_profiles()
             pairs = []
             for path, env in items:
                 score_path = path.parent / "score.json"
@@ -192,7 +194,7 @@ def report(data_dir: Path, catalog: dict, use_lite: bool = False) -> dict:
                     continue
                 if curves_path not in lites:
                     curves = json.loads(curves_path.read_text(encoding="utf-8"))
-                    lites[curves_path] = LiteEvaluator(curves, catalog)
+                    lites[curves_path] = LiteEvaluator(curves, catalog, profiles)
                 real = json.loads(score_path.read_text(encoding="utf-8"))
                 pairs.append((real, lites[curves_path](env)))
             if pairs:
