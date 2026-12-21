@@ -106,7 +106,7 @@ Notion では版がなかったが、出力するファイルにはすべて版�
 `beats` / `downbeats` 以外の値は、曲内の 5〜95 パーセンタイルで 0〜1 に正規化し、小数 3 桁にする (`beat_phase` を除く)。
 スキーマは `schemas/curves.schema.json`、例は `examples/curves_example.json` (2 秒の短い曲)。
 
-キューシートの `effects[].driver` に書けるのは `kick snare hihat low mid high rms beat_phase` のみ。
+キューシートの `effects[].driver` に書けるのは `kick snare hihat low mid high rms beat_phase` と、レンダラが計算する `cue_phase` (cue の頭で 0、終わりで 1 に近づく) / `bar_phase` (小節の頭で 0、終わりで 1 に近づく) / `const` (いつも 1)。
 
 ---
 
@@ -174,11 +174,11 @@ python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --c
 | `cues[].bar` / `n_bars` | 始まりの小節と、続く小節数。区間の頭から隙間なく並べる。区間の終わりで 4 小節に満たなければ短くてよい |
 | `cues[].clip` | 素材の id (`candidates` のどれか) |
 | `cues[].speed` | 素材の再生速度 `0.25` / `0.5` / `1` / `2`。素材の想定 BPM を曲の BPM に合わせたうえでの倍率 |
-| `cues[].effect_preset` | 効果プリセットの名前 (方策が選ぶ 10 種類のどれか)。ログと報酬モデルの入力に使う |
-| `cues[].effects[]` | プリセットを展開した中身。**レンダラはこちらを見て描く**。`type` は `brightness` / `zoom` / `rgb_shift` / `hue_shift` / `strobe`、`driver` は curves.json の値 (§2 の 8 種類)、`amount` は 0〜1 |
+| `cues[].effect_preset` | 効果プリセットの名前 (方策が選ぶ 19 種類のどれか)。ログと報酬モデルの入力に使う |
+| `cues[].effects[]` | プリセットを展開した中身。**レンダラはこちらを見て描く**。`type` は `brightness` / `zoom` / `rgb_shift` / `hue_shift` / `strobe` / `mono` / `invert` / `mirror` / `split` / `rotate` / `pixelate` / `feedback`、`driver` は curves.json の値 (§2 の 8 種類) かレンダラが計算する `cue_phase` / `bar_phase` / `const`、`amount` は 0〜1 |
 | `cues[].transition` | この cue に入るときの切替方 `{"type", "beats"}`。`type` は `cut` / `crossfade` / `wipe` / `glitch`、前の cue と同じ素材を続けるとき (と曲の最初) は `none`。`beats` は cue の頭から数えた切替の拍数で、`none` と `cut` は 0。方策は `crossfade` / `wipe` を 2 拍、`glitch` を 1 拍で書く |
 
-効果プリセット 10 種類の中身 (`src/policy/actions.py`)。並びの番号が行動の値になるので、学習を始めたあとは並びを変えない。
+効果プリセット 19 種類の中身 (`src/policy/actions.py`)。並びの番号が行動の値になるので、学習を始めたあとは並びを変えない (足すときは末尾に足し、方策を学習し直す)。
 
 | `effect_preset` | `effects[]` (`type` / `driver` / `amount`) |
 |---|---|
@@ -192,6 +192,17 @@ python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --c
 | `drop_full` | brightness / kick / 0.6、zoom / kick / 0.3、rgb_shift / high / 0.4 |
 | `snare_strobe` | strobe / snare / 0.5、rgb_shift / high / 0.3 |
 | `kick_strobe` | strobe / kick / 0.6、brightness / kick / 0.4 |
+| `split_grow` | split / cue_phase / 1.0、zoom / kick / 0.3、brightness / kick / 0.6 (小節ごとに 1→2×2→3×3→4×4) |
+| `split_beat` | split / bar_phase / 1.0、brightness / kick / 0.6 (拍ごとに 1→2×2→3×3→4×4、小節の頭で戻る) |
+| `mono_kick` | mono / const / 1.0、brightness / kick / 0.6、zoom / kick / 0.3 |
+| `mono_fade` | mono / cue_phase / 1.0、hue_shift / rms / 0.2 (4 小節かけて色が抜ける) |
+| `mirror_spin` | mirror / const / 1.0、rotate / cue_phase / 1.0、brightness / kick / 0.3 (回る万華鏡) |
+| `mirror_snare` | mirror / snare / 1.0、brightness / kick / 0.6、zoom / kick / 0.3 |
+| `invert_snare` | invert / snare / 1.0、brightness / kick / 0.6、zoom / kick / 0.3 |
+| `pixel_snare` | pixelate / snare / 0.8、brightness / kick / 0.6、rgb_shift / high / 0.3 |
+| `feedback_trail` | feedback / const / 0.8、hue_shift / cue_phase / 0.5、brightness / kick / 0.3 |
+
+ルールベース方策 (`src/policy/baselines.py`) は、区間の種類ごとの並び (`LABEL_PRESETS`) からフレーズ (4 小節) ごとに順に替える。intro / build / outro は区間の頭から並びの順に (build は後ろほど強い演出)、ほかは曲の頭から数えたフレーズの番号で回す。点滅の上限で選べなければ並びの次を使い、直前と同じものは避ける。
 
 構成の制約は `src/policy/validate_cue.py` で検査する (門番の「構成」)。
 
@@ -443,6 +454,17 @@ python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/cur
 | `rgb_shift` | 赤を左、青を右に幅の 4% ずらす |
 | `hue_shift` | 色相を 180 度回す |
 | `strobe` | `driver` が 0.5 を下から超えたフレームで白く光らせ、すぐに消す。光らせる間隔は 0.4 秒以上空ける |
+| `mono` | 色を抜いて白黒にする |
+| `invert` | 強さ 0.5 以上で明暗と色を反転する (ネガ) |
+| `mirror` | 強さ 0.25 以上で左半分を右に映し、0.5 以上で左上を 4 方向に映す (万華鏡) |
+| `split` | 画面を n×n に分けて同じ絵を並べる。強さ 0.25 ごとに 1→2→3→4 |
+| `rotate` | 中央で 180 度回す。はみ出た隅は折り返した絵で埋める |
+| `pixelate` | 幅の 1/20 のブロックのモザイクにする |
+| `feedback` | 前に出した絵を 1.04 倍・1.5 度回して重ね、明るい方を残す (残像が渦を巻いて育つ)。残り方は 1 フレームごとに 0.6〜0.93 倍 |
+
+- 加工の順は、形 (split → mirror → rotate → zoom → pixelate) → 色 (rgb_shift → hue_shift → mono → invert → brightness) → feedback → strobe。分割してから鏡に映すので、増えた絵が万華鏡になる。
+- 段階で変わる加工 (`split` / `mirror` / `pixelate` / `invert`) は、拍の頭でだけ段階を切り替え、次の拍まで保つ (拍の頭の前後 2 フレームの `driver` の最大で決める)。`driver` が減っていく途中で段階が下がると拍と関係ないところで絵が変わり、sync が下がるため (軽量版のルール評価で、ルールベース方策の sync が 0.82 から 0.50 に下がった)。
+- `invert` は明暗が入れ替わるので、`strobe` と同じく行動マスクの点滅の見積もりに数える (`cue_phase` と `const` は cue の中で 1 回しか入れ替わらないので数えない)。
 
 - 最後に点滅のガード (FlashGuard) をかける。出力するフレームを書き出すのと同じ画質の JPEG にして読み直し (ルール評価が読むのと同じ絵)、ルール評価と同じ数え方で点滅を数える。1 秒に 2 回を超えそうなフレームは前のフレームと混ぜて変化を抑える。素材そのものの点滅も抑えるので、門番の「点滅 1 秒 3 回以下」を映像の側でも守れる (ガードは余裕を持たせて 2 回で止める)。
 - JPEG にする前の絵で数えると、多くのブロックが閾値ぎりぎりで変わる素材では JPEG の誤差だけで数がずれる。140 BPM の合成曲のルールベース方策で、ガードは 2 回に抑えたのに評価では 4 回/秒になり門番で落ちた。JPEG にした絵で数えるようにして 2 回/秒になった (1 曲 3,600 フレームで、JPEG にする手間はレンダの 1 割ほど)。
