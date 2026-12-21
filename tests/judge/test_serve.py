@@ -1,10 +1,13 @@
 import json
+import re
+from pathlib import Path
 
 import pytest
 
 from src.judge.serve import launch
 from src.judge.serve.launch import Settings, check_api_key, serve_command, serve_env
 
+SERVE_DIR = Path(launch.__file__).parent
 KEY = "0123456789abcdef0123"
 
 
@@ -73,3 +76,15 @@ def test_main_command_prints_without_key(capsys, monkeypatch):
     assert capsys.readouterr().out.startswith(f"vllm serve {launch.MODEL} ")
     with pytest.raises(SystemExit):
         launch.main(["unknown"])
+
+
+def test_dockerfile_uses_same_vllm_version():
+    text = (SERVE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^ARG VLLM_VERSION=(\S+)$", text, re.M).group(1) == launch.VLLM_VERSION
+    assert "FROM vllm/vllm-openai:v${VLLM_VERSION}" in text
+
+
+def test_compose_publishes_only_on_localhost():
+    text = (SERVE_DIR / "compose.yaml").read_text(encoding="utf-8")
+    ports = re.findall(r'^\s*-\s*"([^"]*:\d+)"\s*$', text, re.M)
+    assert ports == [f"127.0.0.1:{launch.PORT}:{launch.PORT}"]

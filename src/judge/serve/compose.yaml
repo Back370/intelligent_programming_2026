@@ -1,0 +1,42 @@
+# ④' LLM 審査役の vLLM サーバーを手元の NVIDIA GPU で動かす (JDG-01)。docs/judge_server.md。
+# Windows は Docker Desktop (WSL 2) で動かす。起動の中身は launch.py で、Modal と同じ。
+#
+# リポジトリのルートで:
+#   docker compose --env-file .env -f src/judge/serve/compose.yaml run --rm judge download  # 最初の 1 回
+#   docker compose --env-file .env -f src/judge/serve/compose.yaml up -d                    # 起動
+#   docker compose --env-file .env -f src/judge/serve/compose.yaml logs -f judge            # 起動の様子
+#   docker compose --env-file .env -f src/judge/serve/compose.yaml down                     # 止める
+name: auto-vj-judge
+
+services:
+  judge:
+    build: .
+    image: auto-vj-judge
+    environment:
+      JUDGE_API_KEY: ${JUDGE_API_KEY:-}
+      # GPU のメモリに関わる設定。空なら launch.py の既定値 (docs/judge_server.md §4)
+      JUDGE_MAX_MODEL_LEN: ${JUDGE_MAX_MODEL_LEN:-}
+      JUDGE_GPU_MEMORY_UTILIZATION: ${JUDGE_GPU_MEMORY_UTILIZATION:-}
+      JUDGE_MAX_NUM_SEQS: ${JUDGE_MAX_NUM_SEQS:-}
+      JUDGE_MAX_IMAGES: ${JUDGE_MAX_IMAGES:-}
+      JUDGE_ENFORCE_EAGER: ${JUDGE_ENFORCE_EAGER:-}
+    ports:
+      # この PC の中からだけ届くようにする。ほかの PC からは Tailscale で繋ぐ (docs/judge_server.md)
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # 重みと vLLM のコンパイル結果。Docker の Volume (WSL 2 の中) に置くと、Windows の
+      # フォルダを渡すより読み込みが速い
+      - hf-cache:/root/.cache/huggingface
+      - vllm-cache:/root/.cache/vllm
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  hf-cache:
+  vllm-cache:
