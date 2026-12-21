@@ -325,7 +325,7 @@ def render(
         old.unlink()
 
     if effect_fn is None and effects:
-        effect_fn = CurveEffects(curves, FPS, jpeg_quality=quality)
+        effect_fn = CurveEffects(curves, FPS, jpeg_quality=quality, bar_frame=timing.bar_frame)
     library = ClipLibrary(catalog, dataset_dir, width, height)
     listing = []
     tracing = trace.active()

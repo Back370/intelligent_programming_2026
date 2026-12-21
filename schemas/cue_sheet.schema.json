@@ -102,12 +102,12 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "description": "brightness: 明るさ / zoom: 拡大率 / rgb_shift: 色ずらし / hue_shift: 色相の回転 / strobe: 明滅",
-          "enum": ["brightness", "zoom", "rgb_shift", "hue_shift", "strobe"]
+          "description": "brightness: 明るさ / zoom: 拡大率 / rgb_shift: 色ずらし / hue_shift: 色相の回転 / strobe: 明滅 / mono: 白黒 / invert: 反転 / mirror: 鏡 (万華鏡) / split: 画面の分割 / rotate: 回転 / pixelate: モザイク / feedback: 残像",
+          "enum": ["brightness", "zoom", "rgb_shift", "hue_shift", "strobe", "mono", "invert", "mirror", "split", "rotate", "pixelate", "feedback"]
         },
         "driver": {
-          "description": "curves.json のどの値に反応させるか",
-          "enum": ["kick", "snare", "hihat", "low", "mid", "high", "rms", "beat_phase"]
+          "description": "curves.json のどの値に反応させるか。cue_phase (cue の頭で 0、終わりで 1)・bar_phase (小節の頭で 0、終わりで 1)・const (いつも 1) はレンダラが計算する",
+          "enum": ["kick", "snare", "hihat", "low", "mid", "high", "rms", "beat_phase", "cue_phase", "bar_phase", "const"]
         },
         "amount": {"description": "効きの強さ 0〜1", "type": "number", "minimum": 0, "maximum": 1}
       }
