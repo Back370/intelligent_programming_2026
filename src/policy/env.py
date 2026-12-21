@@ -17,8 +17,9 @@
   マスクは次元ごとに独立にかかるので、選べる素材と速さのうち最も点滅の多い組み合わせでも
   上限を超えないように、効果を絞る (保守的。本当の検査は映像で行う)
 
-報酬はまだ決めていない (RWD-01・EVL-02)。ステップごとと、エピソードの終わりに呼ぶ関数を
-外から渡せるようにしておき、渡さなければ 0 を返す。
+報酬は、ステップごとと、エピソードの終わりに呼ぶ関数を外から渡す (渡さなければ 0)。
+学習では src/reward/proxy.py の ProxyReward (軽量版ルール評価) をエピソードの終わりに渡す。
+エピソードが終わったステップの info には、できあがったキューシートと曲の song_id を入れる。
 """
 
 from __future__ import annotations
@@ -64,8 +65,9 @@ INTENT_PHRASES = {
 
 StepRewardFn = Callable[[dict, dict], float]
 """(書いた cue, brief.json の区間) → そのステップの報酬。"""
-EpisodeRewardFn = Callable[[dict], float]
-"""(できあがったキューシート) → エピソードの終わりに足す報酬。"""
+EpisodeRewardFn = Callable[[dict, dict], float]
+"""(できあがったキューシート, その曲の brief.json) → エピソードの終わりに足す報酬。
+複数の曲で学習するとき、どの曲の curves.json で採点するかを brief の song_id で決める。"""
 
 
 @dataclass(frozen=True)
@@ -276,13 +278,16 @@ class CueSheetEnv(gym.Env):
         terminated = self.done
         if terminated:
             if self.episode_reward_fn is not None:
-                reward += float(self.episode_reward_fn(self.cue_sheet()))
+                reward += float(self.episode_reward_fn(self.cue_sheet(), self.brief))
             obs = np.zeros(OBS_DIM, dtype=np.float32)
         else:
             if self.phrase.section != phrase.section:
                 self._enter_section()
             obs = self._observe()
-        return obs, reward, terminated, False, {"cue": cue}
+        info = {"cue": cue}
+        if terminated:  # 学習中にログへ残すため、できあがったキューシートと曲を返す
+            info.update(cue_sheet=self.cue_sheet(), song_id=self.brief["song_id"])
+        return obs, reward, terminated, False, info
 
     @property
     def done(self) -> bool:
