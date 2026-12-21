@@ -33,7 +33,6 @@ from __future__ import annotations
 import argparse
 import json
 import secrets
-import subprocess
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -58,6 +57,7 @@ from src.policy.ppo import (
 )
 from src.reward.log import LOGS_DIR, append_log, make_log_record
 from src.reward.proxy import ProxyReward
+from src.trace import git_info
 
 TRAIN_LOGS = "train"
 """学習 1 回ごとの記録を置く、logs_dir の下のフォルダ。"""
@@ -69,21 +69,6 @@ def _run_id() -> str:
 
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def _git_info() -> dict | None:
-    """今のコミットと、コミットしていない変更があるか。Git が使えなければ None。"""
-    root = Path(__file__).resolve().parents[2]
-    try:
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        status = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=True
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return {"commit": commit, "dirty": bool(status.strip())}
 
 
 class RunLog:
@@ -100,7 +85,7 @@ class RunLog:
             "run": run_dir.name,
             "status": "running",
             "started_at": _now(),
-            "git": _git_info(),
+            "git": git_info(),
             "config": config,
         }
         self._write()
