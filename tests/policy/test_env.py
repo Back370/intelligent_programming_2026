@@ -297,3 +297,29 @@ def test_curves_of_other_song_are_not_used(brief, catalog):
     obs, _ = CueSheetEnv(brief, catalog, curves=[other]).reset(seed=0)
 
     assert obs == pytest.approx(CueSheetEnv(brief, catalog).reset(seed=0)[0])
+
+
+# ── 報酬の整形 ──────────────────────────────────────────────
+
+
+def test_potential_gets_partial_sheet_and_shapes_reward(brief, catalog):
+    seen = []
+
+    def potential(sheet, b):
+        assert validate_cue_sheet(sheet) == []  # 書いたところまでで、つじつまが合っている
+        seen.append(sheet["global"]["n_bars"])
+        return sheet["global"]["n_bars"] / 100
+
+    env = CueSheetEnv(brief, catalog, potential_fn=potential, gamma=0.5)
+    env.reset(seed=0)
+    rewards, terminated = [], False
+    rng = np.random.default_rng(0)
+    while not terminated:
+        _, reward, terminated, _, info = env.step(sample_masked(env, rng))
+        rewards.append(reward)
+
+    assert seen[:3] == [4, 8, 12]
+    assert rewards[0] == pytest.approx(0.5 * 0.04 - 0)
+    assert rewards[1] == pytest.approx(0.5 * 0.08 - 0.04)
+    assert rewards[-1] == pytest.approx(0 - seen[-1] / 100)  # 曲の終わりの Φ は 0
+    assert info["episode_reward"] == 0.0

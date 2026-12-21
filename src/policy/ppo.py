@@ -64,10 +64,22 @@ def load_songs(data_dir: Path, song_ids: list[str] | None = None) -> tuple[list,
     return briefs, curves
 
 
-def make_env(briefs: list, curves: list, catalog: dict, alpha: float = 1.0) -> CueSheetEnv:
-    """学習用の環境。reset のたびに曲を 1 つ選び、エピソードの終わりに軽量版の報酬を出す。"""
+def make_env(
+    briefs: list, curves: list, catalog: dict, alpha: float = 1.0, shaping: bool = True
+) -> CueSheetEnv:
+    """学習用の環境。reset のたびに曲を 1 つ選び、エピソードの終わりに軽量版の報酬を出す。
+
+    shaping なら、書きかけのキューシートの点数をポテンシャルにして、ステップごとに報酬を整形する
+    (src/policy/env.py)。最適な方策は変わらず、途中の判断の良し悪しが伝わりやすくなる。
+    """
+    proxy = ProxyReward(curves, catalog, alpha)
     return CueSheetEnv(
-        briefs, catalog, curves=curves, episode_reward_fn=ProxyReward(curves, catalog, alpha)
+        briefs,
+        catalog,
+        curves=curves,
+        episode_reward_fn=proxy,
+        potential_fn=proxy.potential if shaping else None,
+        gamma=HYPERPARAMS["gamma"],
     )
 
 

@@ -98,3 +98,60 @@ def test_env_gives_reward_at_episode_end(brief, catalog, curves):
 
     assert rewards[:-1] == [0.0] * (len(rewards) - 1)
     assert rewards[-1] == LiteEvaluator(curves, catalog).total(info["cue_sheet"])
+
+
+# ── 報酬の整形のポテンシャル ─────────────────────────────────
+
+
+def test_potential_of_finished_sheet_is_the_reward(brief, catalog, curves):
+    proxy = ProxyReward(curves, catalog)
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+
+    assert proxy.potential(sheet, brief) == pytest.approx(proxy(sheet, brief))
+
+
+def test_potential_scores_partial_sheets(brief, catalog, curves):
+    """書きかけのキューシートを、書いたところまでの曲で採点できる。"""
+    proxy = ProxyReward(curves, catalog)
+    seen = []
+
+    def potential(sheet, b):
+        seen.append(sheet["global"]["n_bars"])
+        return proxy.potential(sheet, b)
+
+    env = CueSheetEnv(brief, catalog, curves=curves, potential_fn=potential)
+    for seed in range(3):
+        env.reset(seed=seed)
+        terminated, policy = False, RandomPolicy(seed)
+        while not terminated:
+            _, reward, terminated, _, _ = env.step(policy(env))
+            assert np.isfinite(reward)
+
+    # フレーズの終わりごとに呼ばれ、曲の終わりでは呼ばれない
+    assert seen[:3] == [4, 8, 12]
+    assert brief["n_bars"] not in seen
+
+
+def test_shaping_keeps_discounted_return(brief, catalog, curves):
+    """整形しても、1 曲の割引した報酬の合計は変わらない (最適な方策が変わらない)。"""
+    proxy, gamma = ProxyReward(curves, catalog), 0.99
+    returns = []
+    for potential_fn in (None, proxy.potential):
+        env = CueSheetEnv(
+            brief,
+            catalog,
+            curves=curves,
+            episode_reward_fn=proxy,
+            potential_fn=potential_fn,
+            gamma=gamma,
+        )
+        env.reset(seed=0)
+        rewards, terminated = [], False
+        while not terminated:
+            _, reward, terminated, _, info = env.step(rule_policy(env))
+            rewards.append(reward)
+        returns.append(sum(r * gamma**t for t, r in enumerate(rewards)))
+        assert info["episode_reward"] == proxy(info["cue_sheet"], brief)
+
+    plain, shaped = returns
+    assert shaped == pytest.approx(plain)

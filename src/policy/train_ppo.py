@@ -7,7 +7,10 @@
   最後のステップでも保存する
 - ログ: log_every エピソードごとに、そのエピソードを log-3 の 1 行として logs/ に残す
   (phase = rollout)。全部を残すと 1 行が大きい (キューシートと採点結果まるごと) ため間引く
+- 報酬の整形: 既定で、書きかけのキューシートの点数をポテンシャルにしてステップごとに報酬を整形する
+  (src/policy/env.py)。--no-shaping で、エピソードの終わりの報酬だけにする
 - 進み具合: n_steps (2048) ステップごとに、直近 100 エピソードの報酬の平均を表示する
+  (エピソードの終わりの報酬。整形の分は含めない)
 - 本物との照合: real_check_every エピソードごとに、その時点の方策で学習用の曲から
   real_check_n 曲を選んで本物の評価で採点し、軽量版とずれていないかを表示する
   (src/policy/check_real.py)。素材 (dataset/clips/) と ffmpeg が要り、1 回 5 分ほどかかる
@@ -15,7 +18,7 @@
 使い方:
     python -m src.policy.train_ppo data/ [--catalog catalog/clip_catalog.json] [--steps 200000]
         [--version ppo-v1] [--songs <song_id> ...] [--seed 0] [--save-every 50000]
-        [--log-every 100] [--real-check-every 2000] [--real-check-n 20]
+        [--log-every 100] [--real-check-every 2000] [--real-check-n 20] [--no-shaping]
 """
 
 from __future__ import annotations
@@ -132,7 +135,7 @@ class TrainCallback(BaseCallback):
             if not done:
                 continue
             self.episodes += 1
-            self.recent.append(float(info["episode"]["r"]))
+            self.recent.append(float(info["episode_reward"]))
             if self.log_every and self.episodes % self.log_every == 0:
                 self._log_episode(info)
             if self.real_check and self.real_check.every:
@@ -162,11 +165,12 @@ def train(
     logs_dir: Path = LOGS_DIR,
     real_check_every: int = 0,
     real_check_n: int = 20,
+    shaping: bool = True,
 ) -> Path:
     """方策を学習し、最後に保存した方策のパスを返す。"""
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     briefs, curves = load_songs(data_dir, song_ids)
-    env = make_env(briefs, curves, catalog)
+    env = make_env(briefs, curves, catalog, shaping=shaping)
     model = new_model(env, seed=seed)
     real_check = RealCheck(
         data_dir,
@@ -206,6 +210,11 @@ def main(argv: list[str] | None = None) -> None:
         "--real-check-every", type=int, default=2000, help="本物との照合の間隔 (0 なら照合しない)"
     )
     parser.add_argument("--real-check-n", type=int, default=20)
+    parser.add_argument(
+        "--no-shaping",
+        action="store_true",
+        help="報酬を整形せず、エピソードの終わりの報酬だけにする",
+    )
     args = parser.parse_args(argv)
     path = train(
         args.data_dir,
@@ -220,6 +229,7 @@ def main(argv: list[str] | None = None) -> None:
         logs_dir=args.logs_dir,
         real_check_every=args.real_check_every,
         real_check_n=args.real_check_n,
+        shaping=not args.no_shaping,
     )
     print(path)
 

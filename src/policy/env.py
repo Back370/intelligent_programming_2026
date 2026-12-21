@@ -28,7 +28,12 @@
 
 報酬は、ステップごとと、エピソードの終わりに呼ぶ関数を外から渡す (渡さなければ 0)。
 学習では src/reward/proxy.py の ProxyReward (軽量版ルール評価) をエピソードの終わりに渡す。
-エピソードが終わったステップの info には、できあがったキューシートと曲の song_id を入れる。
+ポテンシャル関数 (書きかけのキューシートの点数) を渡すと、ステップごとに
+γΦ(次) − Φ(今) を足す (ポテンシャルに基づく報酬の整形。Ng et al. 1999)。
+曲の頭と終わりの Φ を 0 とするので、1 曲の割引した報酬の合計は整形しないときと変わらず、
+最適な方策も変わらない。途中の判断の良し悪しが、そのステップの報酬に表れるようにするため。
+エピソードが終わったステップの info には、できあがったキューシートと曲の song_id、
+エピソードの終わりの報酬 (`episode_reward`。整形の分を含まない) を入れる。
 """
 
 from __future__ import annotations
@@ -80,6 +85,9 @@ StepRewardFn = Callable[[dict, dict], float]
 EpisodeRewardFn = Callable[[dict, dict], float]
 """(できあがったキューシート, その曲の brief.json) → エピソードの終わりに足す報酬。
 複数の曲で学習するとき、どの曲の curves.json で採点するかを brief の song_id で決める。"""
+PotentialFn = Callable[[dict, dict], float]
+"""(書きかけのキューシート, その曲の brief.json) → 報酬の整形に使うポテンシャル Φ。
+キューシートの global.n_bars は、そこまでに書いた小節数にしてある。"""
 
 
 @dataclass(frozen=True)
@@ -287,6 +295,8 @@ class CueSheetEnv(gym.Env):
             (学習と planner=rl では、学習したときと同じく渡す)。
         step_reward_fn: ステップごとの報酬。省略すると 0。
         episode_reward_fn: エピソードの終わりに足す報酬。省略すると 0。
+        potential_fn: 報酬の整形に使うポテンシャル。省略すると整形しない。
+        gamma: 整形の γ。学習の割引率と同じにする (違うと最適な方策が変わりうる)。
     """
 
     metadata = {"render_modes": []}
@@ -299,6 +309,8 @@ class CueSheetEnv(gym.Env):
         curves: dict | Sequence[dict] | None = None,
         step_reward_fn: StepRewardFn | None = None,
         episode_reward_fn: EpisodeRewardFn | None = None,
+        potential_fn: PotentialFn | None = None,
+        gamma: float = 0.99,
     ) -> None:
         self.briefs = [briefs] if isinstance(briefs, dict) else list(briefs)
         if not self.briefs:
@@ -310,6 +322,9 @@ class CueSheetEnv(gym.Env):
         self._clips_by_id = {c["id"]: c for c in self.clips}
         self.step_reward_fn = step_reward_fn
         self.episode_reward_fn = episode_reward_fn
+        self.potential_fn = potential_fn
+        self.gamma = gamma
+        self._potential = 0.0
 
         self.observation_space = gym.spaces.Box(0.0, 1.0, shape=(OBS_DIM,), dtype=np.float32)
         self.action_space = gym.spaces.MultiDiscrete(ACTION_NVEC)
@@ -343,6 +358,7 @@ class CueSheetEnv(gym.Env):
         self._run_clip = None
         self._run_bars = 0
         self._prev_preset = None
+        self._potential = 0.0
         self._enter_section()
         return self._observe(), {"brief_index": index}
 
@@ -400,9 +416,17 @@ class CueSheetEnv(gym.Env):
 
         self._t += 1
         terminated = self.done
+        episode_reward = 0.0
+        if terminated and self.episode_reward_fn is not None:
+            episode_reward = float(self.episode_reward_fn(self.cue_sheet(), self.brief))
+            reward += episode_reward
+        if self.potential_fn is not None:
+            potential = (
+                0.0 if terminated else float(self.potential_fn(self._partial_sheet(), self.brief))
+            )
+            reward += self.gamma * potential - self._potential
+            self._potential = potential
         if terminated:
-            if self.episode_reward_fn is not None:
-                reward += float(self.episode_reward_fn(self.cue_sheet(), self.brief))
             obs = np.zeros(OBS_DIM, dtype=np.float32)
         else:
             if self.phrase.section != phrase.section:
@@ -410,7 +434,11 @@ class CueSheetEnv(gym.Env):
             obs = self._observe()
         info = {"cue": cue}
         if terminated:  # 学習中にログへ残すため、できあがったキューシートと曲を返す
-            info.update(cue_sheet=self.cue_sheet(), song_id=self.brief["song_id"])
+            info.update(
+                cue_sheet=self.cue_sheet(),
+                song_id=self.brief["song_id"],
+                episode_reward=episode_reward,
+            )
         return obs, reward, terminated, False, info
 
     @property
@@ -451,6 +479,15 @@ class CueSheetEnv(gym.Env):
             },
             "sections": copy.deepcopy(self._sections_out),
         }
+
+    def _partial_sheet(self) -> dict:
+        """書いたところまでのキューシート。曲の小節数と最後の区間の終わりを、書いた小節に合わせる。"""
+        sheet = self.cue_sheet()
+        last = sheet["sections"][-1]
+        end = last["cues"][-1]["bar"] + last["cues"][-1]["n_bars"]
+        last["bars"][1] = end - 1
+        sheet["global"]["n_bars"] = end
+        return sheet
 
     def _enter_section(self) -> None:
         """新しい区間に入ったときに、候補の素材を決めて出力に区間を足す。"""

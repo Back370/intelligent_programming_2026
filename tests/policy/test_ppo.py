@@ -15,6 +15,7 @@ from src.policy.ppo import (  # noqa: E402
     PPOPolicy,
     checkpoint_name,
     load_songs,
+    make_env,
     policy_info,
 )
 from src.policy.train_ppo import train  # noqa: E402
@@ -76,6 +77,16 @@ def test_load_songs_by_id(data_dir):
     assert [b["song_id"] for b in briefs] == ["bbbbbbbbbbbb"]
     with pytest.raises(FileNotFoundError, match="cccccccccccc"):
         load_songs(data_dir, ["cccccccccccc"])
+
+
+def test_make_env_shapes_reward_unless_turned_off(data_dir, catalog):
+    briefs, curves = load_songs(data_dir)
+
+    shaped = make_env(briefs, curves, catalog)
+    plain = make_env(briefs, curves, catalog, shaping=False)
+
+    assert shaped.potential_fn is not None and shaped.gamma == 0.99
+    assert plain.potential_fn is None
 
 
 @pytest.fixture(scope="module")
