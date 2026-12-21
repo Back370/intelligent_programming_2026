@@ -23,7 +23,7 @@
 | 版 | ファイル | 書く人 | 読む人 | Notion からの変更 |
 |---|---|---|---|---|
 | `brief-1` | brief.json | 🅱 ① | 🅰 ②・④' | なし |
-| `curves-1` | curves.json | 🅱 ① | 🅱 ③・④ | **版を付けた** (Notion では版なし) |
+| `curves-1` | curves.json | 🅱 ① | 🅰 ②・報酬 / 🅱 ③・④ | **版を付けた** (Notion では版なし) |
 | `cue-envelope-2` | cue.json (実行計画書) | 🅰 ② | 🅱 ③・④ | なし |
 | `score-2` | score.json (採点結果) | 🅱 ④ + 🅰 ④'・報酬 | 🅰 報酬・ログ | なし |
 | `log-3` | logs/YYYYMMDD.jsonl | 🅰 | 全員 | **`human` を削除** (log-2 → log-3) |
@@ -76,10 +76,10 @@ python -m src.extract.extract_params <音声ファイル> [--data-dir data]   # 
 
 ---
 
-## 2. curves.json (① → ③・④) 🅱 — `curves-1`
+## 2. curves.json (① → ②・③・④) 🅱 — `curves-1`
 
 フレームごと (30fps) の値。配列の長さはすべて `n_frames` = `ceil(duration_sec × fps)` にそろえる。
-Notion では版がなかったが、出力するファイルにはすべて版を書く決まり (`spec.md` §6) なので `curves-1` を付けた。読むのは 🅱 だけ。
+Notion では版がなかったが、出力するファイルにはすべて版を書く決まり (`spec.md` §6) なので `curves-1` を付けた。🅱 の ③・④ のほか、🅰 の ② 方策 (観測の小節ごとの盛り上がりと打楽器の強さ) と学習中の報酬 (軽量版ルール評価) が読む。
 
 ```json
 {
