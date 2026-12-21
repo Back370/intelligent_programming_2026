@@ -32,6 +32,9 @@ python -m src.eval.rule_eval data/<song_id>/<run_id>/ --curves data/<song_id>/cu
 python -m src.render.build_catalog    # 素材カタログ (dataset/clips/ → catalog/clip_catalog.json)
 python -m src.eval.compare_lite data/ # 軽量版ルール評価と本物の比較
 python -m src.eval.monitor data/ --lite  # 方策の出力の偏り・抜け穴の疑い
+python -m src.policy.train_ppo data/ --steps 200000   # 方策の学習 → models/ppo-v1/<checkpoint>.zip (sb3-contrib が要る)
+python -m src.policy.check_real models/ppo-v1/200k.zip data/  # 学習した方策を本物の評価で照合
+python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --planner rl --model models/ppo-v1/200k.zip
 ```
 
 ## Git に入れないファイルの置き場所

@@ -139,6 +139,8 @@ Notion では版がなかったが、出力するファイルにはすべて版�
 python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --catalog catalog/clip_catalog.json --planner rule
 ```
 
+`rl` (学習した方策) のときは `--model models/<version>/<checkpoint>.zip` を渡す。`policy` は `{"algo": "MaskablePPO", "version": "<version>", "checkpoint": "<checkpoint>"}` になる (パスのフォルダ名とファイル名)。
+
 ### 3.1 cue_sheet の中身 (version `1.0`)
 
 スキーマは `schemas/cue_sheet.schema.json`、手書きの例は `examples/cue_sheet_example.json`。

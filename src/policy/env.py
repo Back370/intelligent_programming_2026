@@ -404,6 +404,12 @@ class CueSheetEnv(gym.Env):
 
     # ── 観測 ──────────────────────────────────────────────
 
+    def observation(self) -> np.ndarray:
+        """今のフレーズの観測。学習した方策で 1 曲を書くとき (src/policy/ppo.py) に使う。"""
+        if self.done:
+            raise RuntimeError("エピソードは終わっている。reset を呼ぶ")
+        return self._observe()
+
     def _observe(self) -> np.ndarray:
         brief, phrase, sec = self.brief, self.phrase, self.section
         start, end = sec["bars"]

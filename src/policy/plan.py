@@ -3,9 +3,11 @@
 src/pipeline.py の plan() から呼ぶ。書き出す前に validate_cue.py で検査し、
 通らなければ書かずに止める (docs/testing.md §0 の 1)。
 
+planner=rl は学習した方策 (models/<version>/<checkpoint>.zip、src/policy/ppo.py) を --model で渡す。
+
 使い方:
     python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ \\
-        [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0]
+        [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>]
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import argparse
 import json
 from pathlib import Path
 
-from src.policy.baselines import RandomPolicy, rule_policy, run_episode
+from src.policy.baselines import Policy, RandomPolicy, rule_policy, run_episode
 from src.policy.env import CueSheetEnv
 from src.policy.validate_cue import validate_cue_document
 
@@ -32,23 +34,38 @@ def catalog_version(catalog: list | dict) -> str:
     return DEFAULT_CATALOG_VERSION
 
 
-def make_cue_document(
-    brief: dict, catalog: list | dict, planner: str, run_id: str, seed: int | None = None
-) -> dict:
-    """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。"""
+def _policy(planner: str, seed: int | None, model_path: Path | None) -> tuple[Policy, dict]:
+    """方策と、cue.json の `policy` に書く中身。"""
     if planner == "rl":
-        raise NotImplementedError("学習した方策 (rl) は POL-03 で実装する")
+        if model_path is None:
+            raise ValueError("planner=rl には学習した方策 (--model) が要る")
+        from src.policy.ppo import PPOPolicy  # sb3-contrib は重いので、使うときだけ読む
+
+        policy = PPOPolicy(model_path)
+        return policy, policy.info
     if planner not in POLICY_INFO:
         raise ValueError(f"planner は rl / random / rule のどれか: {planner!r}")
-
     policy = RandomPolicy(seed) if planner == "random" else rule_policy
+    return policy, dict(POLICY_INFO[planner])
+
+
+def make_cue_document(
+    brief: dict,
+    catalog: list | dict,
+    planner: str,
+    run_id: str,
+    seed: int | None = None,
+    model_path: Path | None = None,
+) -> dict:
+    """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。"""
+    policy, info = _policy(planner, seed, model_path)
     sheet = run_episode(CueSheetEnv(brief, catalog), policy, seed=seed)
     doc = {
         "schema_version": "cue-envelope-2",
         "song_id": brief["song_id"],
         "run_id": run_id,
         "planner": planner,
-        "policy": dict(POLICY_INFO[planner]),
+        "policy": info,
         "catalog_version": catalog_version(catalog),
         "cue_sheet": sheet,
     }
@@ -59,12 +76,19 @@ def make_cue_document(
 
 
 def write_cue(
-    brief_path: Path, catalog_path: Path, run_dir: Path, planner: str, seed: int | None = None
+    brief_path: Path,
+    catalog_path: Path,
+    run_dir: Path,
+    planner: str,
+    seed: int | None = None,
+    model_path: Path | None = None,
 ) -> Path:
     """run_dir/cue.json を書き、そのパスを返す。run_id は run_dir の名前。"""
     brief = json.loads(brief_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    doc = make_cue_document(brief, catalog, planner, run_id=run_dir.name, seed=seed)
+    doc = make_cue_document(
+        brief, catalog, planner, run_id=run_dir.name, seed=seed, model_path=model_path
+    )
 
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "cue.json"
@@ -77,10 +101,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("brief", type=Path, help="brief.json")
     parser.add_argument("run_dir", type=Path, help="出力先 (data/<song_id>/<run_id>/)")
     parser.add_argument("--catalog", type=Path, default=Path("catalog/clip_catalog.json"))
-    parser.add_argument("--planner", choices=("random", "rule"), default="rule")
+    parser.add_argument("--planner", choices=("random", "rule", "rl"), default="rule")
     parser.add_argument("--seed", type=int, default=None, help="random のときの乱数の種")
+    parser.add_argument("--model", type=Path, default=None, help="rl のときの学習した方策")
     args = parser.parse_args(argv)
-    print(write_cue(args.brief, args.catalog, args.run_dir, args.planner, seed=args.seed))
+    path = write_cue(
+        args.brief, args.catalog, args.run_dir, args.planner, seed=args.seed, model_path=args.model
+    )
+    print(path)
 
 
 if __name__ == "__main__":
