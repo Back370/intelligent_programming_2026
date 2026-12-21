@@ -17,6 +17,7 @@ from src.policy.env import (
     CueSheetEnv,
     Phrase,
     bar_profile,
+    brightness_ranks,
     make_concept,
     pick_candidates,
     song_outlook,
@@ -167,6 +168,28 @@ def test_pick_candidates_is_deterministic_and_mixes_categories():
 
 def test_pick_candidates_with_small_catalog():
     assert len(pick_candidates(make_section("s0", "drop", 0, 7, 0.9), CLIPS[:3])) == 3
+
+
+def test_pick_candidates_also_matches_density_and_brightness():
+    """energy に motion が同じだけ近くても、手数と変化・音と素材の明るさが合うほうを先に選ぶ。"""
+    clips = [
+        {**CLIPS[4], "id": "calm", "motion": 0.5, "change": 0.1, "brightness": 0.2},
+        {**CLIPS[4], "id": "busy", "motion": 0.5, "change": 0.9, "brightness": 0.2},
+        {**CLIPS[5], "id": "bright", "motion": 0.5, "change": 0.9, "brightness": 0.8},
+    ]
+    section = {**make_section("s0", "verse", 0, 7, 0.5), "density": 0.9, "brightness": 0.9}
+
+    assert [c["id"] for c in pick_candidates(section, clips)] == ["bright", "busy", "calm"]
+    section.update(density=0.1, brightness=0.1)
+    assert [c["id"] for c in pick_candidates(section, clips)][0] == "calm"
+
+
+def test_brightness_ranks_spread_from_zero_to_one():
+    ranks = brightness_ranks(CLIPS)
+
+    assert ranks["particles_drift_01"] == 0.0  # 最も暗い
+    assert ranks["strobe_hit_01"] == 1.0  # 最も明るい
+    assert brightness_ranks(CLIPS[:1]) == {CLIPS[0]["id"]: 0.5}
 
 
 def test_concept_merges_repeated_labels():

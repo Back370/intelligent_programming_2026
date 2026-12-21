@@ -118,14 +118,46 @@ def catalog_clips(catalog: list | dict) -> list[dict]:
     return list(clips)
 
 
+CHANGE_WEIGHT = 0.5
+"""候補選びで、区間の density (手数) と素材の change (変化の大きさの順位) の差に掛ける重み。"""
+BRIGHTNESS_WEIGHT = 0.25
+"""候補選びで、区間の brightness (音の明るさ) と素材の明るさの順位の差に掛ける重み。"""
+
+
+def brightness_ranks(clips: Sequence[dict]) -> dict[str, float]:
+    """素材の明るさの、カタログの中での順位 (0〜1)。
+
+    素材の brightness は平均輝度で 0.1〜0.65 ほどに偏っているので、順位にしてから区間の
+    brightness (曲の中で 0〜1 にした音の明るさ) と比べる。
+    """
+    order = sorted(clips, key=lambda c: (c["brightness"], c["id"]))
+    if len(order) == 1:
+        return {order[0]["id"]: 0.5}
+    return {c["id"]: i / (len(order) - 1) for i, c in enumerate(order)}
+
+
+def clip_mismatch(section: dict, clip: dict, brightness_rank: float) -> float:
+    """区間と素材の合わなさ。小さいほど合う。
+
+    - 盛り上がり (energy) と動きの大きさ (motion)。重み 1
+    - 手数 (density) と変化の大きさ (change)。素材に change がなければ見ない
+    - 音の明るさ (brightness) と素材の明るさの順位
+    """
+    d = abs(clip["motion"] - section["energy"])
+    if "change" in clip:
+        d += CHANGE_WEIGHT * abs(clip["change"] - section["density"])
+    return d + BRIGHTNESS_WEIGHT * abs(brightness_rank - section["brightness"])
+
+
 def pick_candidates(section: dict, clips: Sequence[dict], k: int = N_CANDIDATES) -> list[dict]:
     """区間の候補の素材を k 本選ぶ。
 
-    区間の energy に動きの大きさ (motion) が近い順に選び、同じカテゴリは MAX_PER_CATEGORY 本まで。
-    足りなければカテゴリの制限をなくして近い順に足す。同じ区間と素材カタログなら毎回同じ結果になる
+    区間に合う順 (clip_mismatch が小さい順) に選び、同じカテゴリは MAX_PER_CATEGORY 本まで。
+    足りなければカテゴリの制限をなくして合う順に足す。同じ区間と素材カタログなら毎回同じ結果になる
     (比較実験で方策どうしの候補をそろえるため)。
     """
-    ranked = sorted(clips, key=lambda c: (abs(c["motion"] - section["energy"]), c["id"]))
+    ranks = brightness_ranks(clips)
+    ranked = sorted(clips, key=lambda c: (clip_mismatch(section, c, ranks[c["id"]]), c["id"]))
     picked: list[dict] = []
     per_category: dict[str, int] = {}
     for clip in ranked:
