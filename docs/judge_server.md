@@ -172,4 +172,4 @@ python -m src.judge.judge data/<song_id>/ --audio <曲の音声> \
 
 **Modal 以外で確かめたこと**: 起動コマンドの組み立てと API キーの検査 (`tests/judge/test_serve.py`)、Dockerfile と `launch.py` の vLLM の版の一致、ポートを 127.0.0.1 にだけ公開していること、`docker compose config`。
 
-**未確認**: Windows の PC での起動 (Docker のイメージのビルド、RTX 50 系 (sm_120) で AWQ 4 ビット版の MoE が動くか、VRAM の量)、本物の曲と本物の映像での判定の質 (JDG-02 で測る)、wav 以外の音声 (mp3 など)。
+**未確認**: Windows の PC での起動 (Docker のイメージのビルド、RTX 50 系 (sm_120) で AWQ 4 ビット版の MoE が動くか、VRAM の量)、本物の曲と本物の映像での判定の質 (JDG-02 で測る。実曲で試した結果は [`judge_check.md`](judge_check.md)。今の聞き方では見分けられていない)、wav 以外の音声 (mp3 など。実曲は 16kHz モノラルの wav にして渡した)。
