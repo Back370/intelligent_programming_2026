@@ -20,6 +20,7 @@ from collections import deque
 
 import numpy as np
 
+from src import trace
 from src.eval import visual
 
 STROBE_TRIGGER = 0.5
@@ -120,12 +121,15 @@ class FlashGuard:
         lum = self._lum(frame)
         if self.prev_lum is None:
             self.prev_lum, self.prev_out = lum, frame
+            trace.note(guard={"change": 0, "flashes_in_1s": 0, "damped": False})
             return frame
         raw = self._raw(lum)
         completes = raw != 0 and raw != self.last_raw and self.pending and raw != self.pending
-        if completes and len(self.flashes) >= GUARD_MAX_FLASHES:
+        damped = bool(completes and len(self.flashes) >= GUARD_MAX_FLASHES)
+        if damped:
             frame, lum, raw = self._damp(frame)
             self.damped += 1
+        trace.note(guard={"change": raw, "flashes_in_1s": len(self.flashes), "damped": damped})
         if raw != 0 and raw != self.last_raw:  # 変化の始まり (同じ向きが続くときは数えない)
             if self.pending and raw != self.pending:
                 self.flashes.append(i)
@@ -180,8 +184,20 @@ class CurveEffects:
     def __call__(self, frame: np.ndarray, cue: dict, i: int) -> np.ndarray:
         gain, zoom, shift_px, hue = 0.0, 1.0, 0, 0
         w = frame.shape[1]
+        tracing = trace.active()
+        applied = []
         for e in cue["effects"]:
             s = self.value(e["driver"], i) * float(e["amount"])
+            if tracing:
+                applied.append(
+                    {
+                        "type": e["type"],
+                        "driver": e["driver"],
+                        "driver_value": self.value(e["driver"], i),
+                        "amount": e["amount"],
+                        "strength": s,
+                    }
+                )
             if e["type"] == "brightness":
                 gain += s
             elif e["type"] == "zoom":
@@ -198,6 +214,18 @@ class CurveEffects:
         if gain > 0:
             out = np.clip(out.astype(np.float32) * (1 + gain), 0, 255).astype(np.uint8)
         out = _toward_white(out, self._strobe_alpha)
+        if tracing:
+            trace.note(
+                effects=applied,
+                applied={
+                    "brightness_gain": gain,
+                    "zoom": zoom,
+                    "rgb_shift_px": shift_px,
+                    "hue_shift": hue,
+                    "strobe_white": self._strobe_alpha,
+                    "strobe_fired": self._last_strobe == i,
+                },
+            )
         self._strobe_alpha *= STROBE_DECAY
         if self._strobe_alpha < 0.02:
             self._strobe_alpha = 0.0

@@ -255,3 +255,30 @@ def test_frames_errors_catch_wrong_bytes(song):
     doc = json.loads(path.read_text(encoding="utf-8"))
     doc["frames"][3]["bytes"] += 1
     assert any("bytes" in e for e in rd.frames_errors(doc, run))
+
+
+def test_render_trace_has_one_line_per_frame(song, tmp_path):
+    from src import trace
+
+    run, dataset, catalog, curves = song
+    with trace.recording(tmp_path / "trace"), trace.stage("render"):
+        rd.render(
+            run / "cue.json",
+            run.parent / "curves.json",
+            catalog_path=catalog,
+            dataset_dir=dataset,
+            width=32,
+            height=24,
+        )
+
+    lines = (tmp_path / "trace" / "render.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(line) for line in lines]
+    frames = [e for e in events if e["event"] == "frame"]
+    assert [f["i"] for f in frames] == list(range(curves["n_frames"]))
+    assert frames[0]["clip"] == "red_01" and "applied" in frames[0] and "guard" in frames[0]
+    assert [e["event"] for e in events if e["event"] != "frame"] == [
+        "start",
+        "clip_loaded",
+        "segment",
+        "done",
+    ]
