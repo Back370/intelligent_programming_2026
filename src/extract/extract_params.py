@@ -11,7 +11,7 @@ docs/data_model.md §1・§2。librosa だけで次の順に求める。
 4. 区間: 小節ごとの特徴の自己類似行列から変わり目を探し (Foote の novelty)、
    区間のエネルギーと前後の並びから intro / build / drop / break / verse / outro を付ける
 
-allin1 (曲の構成の推定) は macOS で入れにくいため、まだ使っていない。
+allin1 (曲の構成の推定) は macOS で入れにくいため使わない。
 
 使い方:
     python -m src.extract.extract_params song.wav [--data-dir data]
