@@ -110,6 +110,26 @@ def test_strobe_flashes_are_capped_like_the_render_guard(lite, envelope):
     assert window.max() <= 2
 
 
+def test_step_effects_change_only_on_beats(lite, envelope):
+    """split・mirror などの段階は、レンダラと同じく拍の頭でだけ切り替わる。"""
+    plain = lite.features(one_clip_sheet(envelope["cue_sheet"], "laser_sweep_01"))
+    effects = [{"type": "split", "driver": "bar_phase", "amount": 1.0}]
+    sheet = one_clip_sheet(envelope["cue_sheet"], "laser_sweep_01", preset_effects=effects)
+    video = lite.features(sheet)
+    added = np.flatnonzero(video.change - plain.change > 0.1)
+    heads = set(np.flatnonzero(np.asarray(lite.curves["beats"]) > 0.5))
+    assert len(added) > 0
+    assert set(added) <= heads
+
+
+def test_invert_flips_brightness(lite, envelope):
+    plain = lite.features(one_clip_sheet(envelope["cue_sheet"], "particles_drift_01"))
+    effects = [{"type": "invert", "driver": "const", "amount": 1.0}]
+    sheet = one_clip_sheet(envelope["cue_sheet"], "particles_drift_01", preset_effects=effects)
+    video = lite.features(sheet)
+    assert np.allclose(video.bright, 1 - plain.bright)
+
+
 def test_cut_and_glitch_add_change(lite, envelope):
     sheet = envelope["cue_sheet"]
     video = lite.features(sheet)

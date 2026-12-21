@@ -10,8 +10,10 @@
   測ったときの分布の表 FLOW_BY_RANK / CHANGE_BY_RANK)。再生の速さに合わせて増減させる。
   change のない素材は、動きと明るさから変化を見積もる
 - 素材の中の細かな変化: 素材ごとに決まった乱数で揺らす (本物の映像の、拍と関係ない変化の山の代わり)
-- 加工 (src/render/effects.py と同じ式): brightness は明るさ、zoom は動きと変化、
-  strobe は白に近づける
+- 加工 (src/render/effects.py と同じ式): brightness は明るさ、zoom と rotate は動きと変化、
+  strobe は白に近づける、invert は明るさを反転する。split・mirror・pixelate・invert は
+  レンダラと同じく拍の頭で段階を決め、段階が切り替わるフレームに変化を足す
+  (mono と feedback は見積もらない)
 - 切替: 切替の間は前後の素材の特徴を混ぜる。cut は大きな変化を 1 フレーム足し、crossfade と wipe
   はその変化を切替の間に分けて足す。glitch は帯をずらすので、切替の間ずっと変化を足す
 - 色: 素材のカテゴリと明るさの段階で決まる 32 の箱 (本物は色相 8 × 明るさ 4)
@@ -34,12 +36,21 @@ from src.eval import rule_eval as R
 from src.eval import visual
 from src.render.effects import (
     GUARD_MAX_FLASHES,
+    INVERT_AT,
+    LATCH_WINDOW,
+    PIXELATE_MAX,
+    RENDER_DRIVERS,
+    ROTATE_MAX,
+    STEP_TYPES,
     STROBE_DECAY,
     STROBE_MIN_GAP_SEC,
     STROBE_TRIGGER,
     ZOOM_MAX,
+    bar_phase,
+    beat_heads,
+    split_count,
 )
-from src.render.render import Timing, segments
+from src.render.render import WIDTH, Timing, segments
 
 FPS = R.FPS
 CATEGORIES = (
@@ -100,6 +111,11 @@ GLITCH_CHANGE = 0.09
 ZOOM_CHANGE = 0.5
 ZOOM_FLOW = 0.15
 """拡大率の変化 1 に対する、フレーム間の差と動き (幅に対する割合)。"""
+ROTATE_FLOW = 0.004
+"""回す角度の変化 1 度に対する動き (幅に対する割合。中心から幅の 1/4 の点が動く距離)。"""
+STEP_CHANGE = 0.12
+"""split・mirror・pixelate・invert の段階が切り替わるフレームの、フレーム間の差。
+絵の並びが変わるので cut (CUT_CHANGE) に近いが、色や明るさは同じなので少し小さくする。"""
 BRIGHT_SPOT = 1.5
 """点滅を数えるときの、明るい側のブロックの明るさ (平均の何倍か)。明るさの加工は掛け算なので、
 明るいブロックほど大きく変わる。"""
@@ -121,6 +137,13 @@ def _color_box(clip: dict) -> int:
     cat = CATEGORIES.index(clip["category"]) if clip["category"] in CATEGORIES else 0
     level = min(3, int(clip["brightness"] * 4))
     return cat * 4 + level
+
+
+def _window_max(series: np.ndarray, half: int) -> np.ndarray:
+    """各フレームの前後 half フレームの最大 (effects.peak_near と同じ)。"""
+    padded = np.pad(series, half, mode="edge")
+    windows = np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1)
+    return windows.max(axis=1)
 
 
 def _jitter(clip_id: str, n: int) -> np.ndarray:
@@ -151,30 +174,73 @@ class LiteEvaluator:
             k: np.asarray(curves[k], dtype=np.float64)
             for k in ("kick", "snare", "hihat", "low", "mid", "high", "rms", "beat_phase")
         }
+        self.heads = beat_heads(curves)
+        self.peaks = {k: _window_max(v, LATCH_WINDOW) for k, v in self.drivers.items()}
         clips = catalog["clips"] if isinstance(catalog, dict) else catalog
         self.clips = {c["id"]: c for c in clips}
 
     # ── 映像の特徴の見積もり ─────────────────────────────────
 
-    def _effects(self, effects: list[dict], lo: int, hi: int):
-        """区間 [lo, hi) の加工の強さ: 明るさの倍率・拡大率・strobe が光るフレーム。"""
-        gain = np.zeros(hi - lo)
-        zoom = np.ones(hi - lo)
+    def _driver(self, e: dict, cue: dict, lo: int, hi: int) -> np.ndarray:
+        """区間 [lo, hi) の driver の値。段階で変わる加工は、レンダラと同じく直前の拍の頭
+        (cue の頭より前なら cue の頭) の値を次の拍まで保つ。"""
+        name = e["driver"]
+        frames = np.arange(lo, hi)
+        if e["type"] in STEP_TYPES:
+            k = np.searchsorted(self.heads, frames, side="right") - 1
+            heads = np.where(k >= 0, self.heads[np.maximum(k, 0)], 0) if len(self.heads) else 0
+            frames = np.maximum(heads, lo)
+            if name not in RENDER_DRIVERS:
+                return self.peaks[name][frames]
+        if name == "const":
+            return np.ones(hi - lo)
+        if name in RENDER_DRIVERS:
+            phase = (frames - lo) / (hi - lo)
+            if name == "cue_phase":
+                return phase
+            n_bars = cue.get("n_bars", 1)
+            return np.array([bar_phase(float(x), n_bars) for x in phase])
+        return self.drivers[name][lo:hi]
+
+    def _effects(self, cue: dict, lo: int, hi: int):
+        """区間 [lo, hi) の加工の強さ: 明るさの倍率・拡大率・回す角度・段階の切り替わり・
+        反転するフレーム・strobe が光るフレーム。"""
+        n = hi - lo
+        gain = np.zeros(n)
+        zoom = np.ones(n)
+        turn = np.zeros(n)
+        levels = {t: np.zeros(n) for t in ("split", "mirror", "pixelate", "invert")}
         strobes: list[tuple[int, float]] = []
-        for e in effects:
-            d = self.drivers[e["driver"]]
-            s = d[lo:hi] * float(e["amount"])
-            if e["type"] == "brightness":
+        for e in cue["effects"]:
+            s = self._driver(e, cue, lo, hi) * float(e["amount"])
+            t = e["type"]
+            if t == "brightness":
                 gain += s
-            elif e["type"] == "zoom":
+            elif t == "zoom":
                 zoom *= 1 + ZOOM_MAX * s
-            elif e["type"] == "strobe":
+            elif t == "rotate":
+                turn += ROTATE_MAX * s
+            elif t in levels:
+                levels[t] = np.maximum(levels[t], s)
+            elif t == "strobe" and e["driver"] in self.drivers:
+                d = self.drivers[e["driver"]]
                 prev = np.concatenate([d[max(0, lo - 1) : lo], d[lo : hi - 1]])
                 if lo == 0:
                     prev = np.concatenate([d[:1], d[: hi - 1]])
                 rising = np.nonzero((d[lo:hi] >= STROBE_TRIGGER) & (prev < STROBE_TRIGGER))[0]
                 strobes += [(lo + int(i), float(e["amount"])) for i in rising]
-        return gain, zoom, strobes
+        inverted = levels["invert"] >= INVERT_AT
+        stage = np.stack(
+            [
+                [split_count(v) for v in levels["split"]],
+                np.where(levels["mirror"] >= 0.5, 2, levels["mirror"] >= 0.25),
+                np.round(PIXELATE_MAX * WIDTH * levels["pixelate"]) >= 2,
+                inverted,
+            ]
+        ).astype(np.int64)
+        steps = np.zeros(n)
+        steps[1:] = (np.diff(stage, axis=1) != 0).any(axis=0)
+        return gain, zoom, turn, steps, inverted, strobes
 
     def features(self, sheet: dict) -> R.VideoFeatures:
         """キューシートから、映像の特徴 (rule_eval.VideoFeatures) を見積もる。"""
@@ -187,6 +253,9 @@ class LiteEvaluator:
         hist = np.zeros((n, 32), dtype=np.float32)
         gain = np.zeros(n)
         zoom = np.ones(n)
+        turn = np.zeros(n)
+        steps = np.zeros(n)
+        inverted = np.zeros(n, dtype=bool)
         strobes: list[tuple[int, float]] = []
         prev = None  # (明るさ, 動き, 変化, 色の箱)
         for seg in segments(sheet, timing):
@@ -222,9 +291,12 @@ class LiteEvaluator:
                 else:
                     change[lo] = max(change[lo], CUT_CHANGE)
             prev = cur
-            eg, ez, es = self._effects(cue["effects"], lo, hi)
+            eg, ez, et, est, ei, es = self._effects(cue, lo, hi)
             gain[lo:hi] = eg
             zoom[lo:hi] = ez
+            turn[lo:hi] = et
+            steps[lo:hi] = est
+            inverted[lo:hi] = ei
             strobes += es
 
         # strobe: 立ち上がりで白に近づけ、1 フレームごとに STROBE_DECAY 倍にする (最小の間隔あり)
@@ -235,14 +307,21 @@ class LiteEvaluator:
                 k = np.arange(i, min(n, i + 8))
                 white[k] = np.maximum(white[k], amount * STROBE_DECAY ** (k - i))
                 last = i
-        bright = np.clip(base_b * (1 + gain), 0, 1)
+        lit = np.where(inverted, 1 - base_b, base_b)
+        bright = np.clip(lit * (1 + gain), 0, 1)
         bright = bright + (1 - bright) * white
         dz = np.abs(np.diff(zoom, prepend=zoom[:1]))
-        motion = motion + ZOOM_FLOW * dz
-        change = change + np.abs(np.diff(bright, prepend=bright[:1])) + ZOOM_CHANGE * dz * base_b
+        dt = np.abs(np.diff(turn, prepend=turn[:1]))
+        motion = motion + ZOOM_FLOW * dz + ROTATE_FLOW * dt
+        change = (
+            change
+            + np.abs(np.diff(bright, prepend=bright[:1]))
+            + ZOOM_CHANGE * dz * base_b
+            + STEP_CHANGE * steps
+        )
 
         # 点滅: 明るい側のブロックの明るさで、visual.py と同じ数え方をする
-        spot = np.clip(BRIGHT_SPOT * base_b * (1 + gain), 0, 1)
+        spot = np.clip(BRIGHT_SPOT * lit * (1 + gain), 0, 1)
         spot = spot + (1 - spot) * white
         lum = np.broadcast_to(spot[:, None, None], (n, *visual.FLASH_GRID))
         flashes = _guard(visual.flash_frames(visual.transitions(lum)))
