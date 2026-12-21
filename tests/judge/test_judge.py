@@ -1,6 +1,9 @@
 import base64
+import io
 import json
 import os
+import socket
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -249,6 +252,71 @@ def test_client_accepts_models_prefix(monkeypatch):
         client, "_post", lambda body: _fake_response("models/gemini-3.5-flash", "ok")
     )
     assert client.ask([]) == "ok"
+
+
+class _FakeHTTP:
+    """urlopen の代わり。POST (審査) と GET /models (起動の確認) の答えを順に返す。
+
+    posts・gets の要素が int なら HTTP エラー、例外ならそれを投げる。尽きたら答えを返す。
+    """
+
+    def __init__(self, posts=(), gets=()):
+        self.posts, self.gets = list(posts), list(gets)
+        self.calls = []
+
+    def __call__(self, req, timeout):
+        method = req.get_method()
+        self.calls.append(method)
+        queue = self.posts if method == "POST" else self.gets
+        if queue:
+            err = queue.pop(0)
+            if isinstance(err, int):
+                raise urllib.error.HTTPError(req.full_url, err, "error", {}, io.BytesIO(b"{}"))
+            raise err
+        return io.BytesIO(json.dumps(_fake_response(MODEL, "ok")).encode())
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    monkeypatch.setattr(client_mod.time, "sleep", lambda s: None)
+
+
+@pytest.mark.parametrize(
+    "starting_error",
+    [503, urllib.error.URLError(BrokenPipeError(32, "Broken pipe")), ConnectionResetError()],
+)
+def test_client_waits_while_server_is_starting(monkeypatch, no_sleep, starting_error):
+    # Modal のサーバーは、止まった状態からの問い合わせに 503 を返すか、接続を切る。
+    # 重い本文を送り直さず、GET /models で起動を待ってから 1 回だけ送り直す
+    fake = _FakeHTTP(posts=[starting_error], gets=[503, 503])
+    monkeypatch.setattr(client_mod.urllib.request, "urlopen", fake)
+    client = OpenAICompatClient("http://x/v1", MODEL, api_key="k")
+    assert client.ask([]) == "ok"
+    assert fake.calls == ["POST", "GET", "GET", "GET", "POST"]
+
+
+def test_client_gives_up_after_startup_wait(monkeypatch, no_sleep):
+    fake = _FakeHTTP(posts=[503] * 5, gets=[503] * 5)
+    monkeypatch.setattr(client_mod.urllib.request, "urlopen", fake)
+    client = OpenAICompatClient("http://x/v1", MODEL, api_key="k", startup_wait=0)
+    with pytest.raises(urllib.error.HTTPError, match="503"):
+        client.ask([])
+    assert fake.calls == ["POST"]
+
+
+def test_client_does_not_retry_other_errors(monkeypatch):
+    fake = _FakeHTTP(posts=[401])
+    monkeypatch.setattr(client_mod.urllib.request, "urlopen", fake)
+    client = OpenAICompatClient("http://x/v1", MODEL, api_key="wrong")
+    with pytest.raises(urllib.error.HTTPError, match="401"):
+        client.ask([])
+    assert fake.calls == ["POST"]
+
+
+def test_is_starting():
+    assert client_mod.is_starting(urllib.error.URLError(socket.gaierror(8, "nodename")))
+    assert not client_mod.is_starting(urllib.error.URLError(TimeoutError()))
+    assert not client_mod.is_starting(ValueError())
 
 
 def test_audio_format_is_checked(tmp_path):
