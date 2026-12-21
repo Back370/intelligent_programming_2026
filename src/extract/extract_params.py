@@ -155,6 +155,23 @@ def label_sections(energies: list[float], trends: list[str]) -> list[str]:
     return labels
 
 
+def merge_same_labels(
+    spans: list[tuple[int, int]], labels: list[str]
+) -> tuple[list[tuple[int, int]], list[str]]:
+    """隣り合う区間が同じ種類なら 1 つにまとめる (例: build 4 小節 + build 4 小節 → build 8 小節)。
+
+    盛り上がっていく build の途中で novelty が反応して、1 つの区間が 2 つに割れることがあるため。
+    """
+    out_spans, out_labels = [spans[0]], [labels[0]]
+    for (a, b), label in zip(spans[1:], labels[1:], strict=True):
+        if label == out_labels[-1]:
+            out_spans[-1] = (out_spans[-1][0], b)
+        else:
+            out_spans.append((a, b))
+            out_labels.append(label)
+    return out_spans, out_labels
+
+
 def pick_boundaries(novelty: np.ndarray, phrase_phase: int, min_len: int) -> list[int]:
     """区間の変わり目の小節番号を選ぶ (0 番は含めない)。
 
@@ -367,6 +384,9 @@ def make_sections(
     energies = [float(energy_bar[a:b].mean()) for a, b in spans]
     trends = [trend_of(energy_bar[a:b]) for a, b in spans]
     labels = label_sections(energies, trends)
+    spans, labels = merge_same_labels(spans, labels)
+    energies = [float(energy_bar[a:b].mean()) for a, b in spans]
+    trends = [trend_of(energy_bar[a:b]) for a, b in spans]
     sections = []
     for i, ((a, b), label) in enumerate(zip(spans, labels, strict=True)):
         sections.append(
