@@ -17,6 +17,15 @@
   マスクは次元ごとに独立にかかるので、選べる素材と速さのうち最も点滅の多い組み合わせでも
   上限を超えないように、効果を絞る (保守的。本当の検査は映像で行う)
 
+観測 (docs/architecture.md §4「観測」):
+- 今の区間の特徴 (brief.json)
+- 曲全体の見通し: 前後の区間、曲の中での今の区間の盛り上がりの順位、この先で最も盛り上がる
+  区間までの距離 (先に大きな山があるなら今は抑える、を決められるように)
+- 今のフレーズの小節ごとの盛り上がりと、キック・スネア・ハイハットの強さ (curves.json)。
+  区間の平均だけでは、長い区間の中の変化が見えないため。curves.json を渡さないときは
+  区間の値で代わりにする
+- 直前の選択と、候補 6 本の素材の特徴
+
 報酬は、ステップごとと、エピソードの終わりに呼ぶ関数を外から渡す (渡さなければ 0)。
 学習では src/reward/proxy.py の ProxyReward (軽量版ルール評価) をエピソードの終わりに渡す。
 エピソードが終わったステップの info には、できあがったキューシートと曲の song_id を入れる。
@@ -62,6 +71,9 @@ INTENT_PHRASES = {
     "verse": "一定の流れ",
     "outro": "静かに終わる",
 }
+
+DRUMS: tuple[str, ...] = ("kick", "snare", "hihat")
+"""観測に入れる、今のフレーズの打楽器の強さ (curves.json の値)。"""
 
 StepRewardFn = Callable[[dict, dict], float]
 """(書いた cue, brief.json の区間) → そのステップの報酬。"""
@@ -157,10 +169,78 @@ def _clip01(x: float) -> float:
     return min(max(float(x), 0.0), 1.0)
 
 
-_SECTION_DIM = 4 + len(TRENDS) + len(LABELS)
+def _norm_5_95(x: np.ndarray) -> np.ndarray:
+    """5〜95 パーセンタイルで 0〜1 にする (ルール評価が小節の相対エネルギーを出すのと同じ)。"""
+    lo, hi = np.percentile(x, [5, 95]) if len(x) else (0.0, 0.0)
+    if hi - lo < 1e-9:
+        return np.zeros_like(x)
+    return np.clip((x - lo) / (hi - lo), 0, 1)
+
+
+def bar_profile(brief: dict, curves: dict | None = None) -> np.ndarray:
+    """小節ごとの (盛り上がり, キック, スネア, ハイハット)。形は (n_bars, 1 + len(DRUMS))。
+
+    curves.json があれば、盛り上がりはルール評価の arc と同じ量 ((rms + low + kick) / 3 の
+    小節平均を、曲の中で 0〜1 にしたもの)、打楽器は小節平均。
+    なければ盛り上がりは区間の energy、打楽器は 0 で代わりにする。
+    """
+    n_bars = brief["n_bars"]
+    out = np.zeros((n_bars, 1 + len(DRUMS)))
+    if curves is None:
+        for sec in brief["sections"]:
+            start, end = sec["bars"]
+            out[start : end + 1, 0] = sec["energy"]
+        return out
+    n = int(curves["n_frames"])
+    fps = curves.get("fps", 30)
+    starts = [0] + [
+        min(n, int(round((curves["bar_offset_sec"] + b * brief["bar_sec"]) * fps)))
+        for b in range(1, n_bars)
+    ]
+    starts.append(n)
+    frames = {k: np.asarray(curves[k], dtype=float) for k in ("rms", "low", *DRUMS)}
+    mix = (frames["rms"] + frames["low"] + frames["kick"]) / 3
+    for b in range(n_bars):
+        lo = min(starts[b], n - 1)  # 曲の終わりより後ろに始まる小節は、最後のフレームで代表させる
+        hi = max(lo + 1, starts[b + 1])
+        out[b, 0] = mix[lo:hi].mean()
+        out[b, 1:] = [frames[k][lo:hi].mean() for k in DRUMS]
+    out[:, 0] = _norm_5_95(out[:, 0])
+    return np.clip(out, 0.0, 1.0)
+
+
+def song_outlook(sections: Sequence[dict], i: int, n_bars: int) -> list[float]:
+    """曲全体から見た、i 番目の区間の位置づけ (観測の「曲全体の見通し」)。
+
+    - 前の区間の energy と、前の区間があるか
+    - 次の区間の種類 (one-hot。なければすべて 0)
+    - 曲で最も盛り上がる区間に対する今の区間の energy の比
+    - 区間の energy の曲の中での順位 (0 が最も静か、1 が最も盛り上がる)
+    - この先 (次の区間から曲の終わりまで) の energy の最大と、その区間が始まるまでの小節数
+      (曲の長さで割る。この先に区間がなければ 0 と 1)
+    """
+    energies = np.array([s["energy"] for s in sections], dtype=float)
+    e = energies[i]
+    out = [_clip01(energies[i - 1]) if i > 0 else 0.0, float(i > 0)]
+    out += _one_hot(sections[i + 1]["label"] if i + 1 < len(sections) else None, LABELS)
+    top = energies.max()
+    out.append(_clip01(e / top) if top > 0 else 0.0)
+    out.append(float((energies < e).sum()) / max(1, len(energies) - 1))
+    if i + 1 < len(sections):
+        j = i + 1 + int(np.argmax(energies[i + 1 :]))
+        bars_to = sections[j]["bars"][0] - sections[i]["bars"][0]
+        out += [_clip01(energies[j]), _clip01(bars_to / n_bars)]
+    else:
+        out += [0.0, 1.0]
+    return out
+
+
+_SECTION_DIM = 5 + len(TRENDS) + len(LABELS)
+_OUTLOOK_DIM = 2 + len(LABELS) + 2 + 2
+_PHRASE_DIM = PHRASE_BARS + len(DRUMS)
 _CONTEXT_DIM = 2 + 2 + len(CATEGORIES) + len(PRESET_NAMES) + 2
 _CANDIDATE_DIM = 4 + len(CATEGORIES) + 1
-OBS_DIM = _SECTION_DIM + _CONTEXT_DIM + N_CANDIDATES * _CANDIDATE_DIM
+OBS_DIM = _SECTION_DIM + _OUTLOOK_DIM + _PHRASE_DIM + _CONTEXT_DIM + N_CANDIDATES * _CANDIDATE_DIM
 
 
 class CueSheetEnv(gym.Env):
@@ -170,6 +250,9 @@ class CueSheetEnv(gym.Env):
         briefs: brief.json (brief-1) の中身。1 つか、学習に使う曲の一覧。
             reset のたびに 1 曲を選ぶ (options={"brief_index": i} で指定できる)。
         catalog: clip_catalog.json の中身。
+        curves: curves.json (curves-1) の中身。1 つか曲の一覧で、brief と song_id で対応づける。
+            観測の「今のフレーズの小節ごとの値」に使う。ない曲は区間の値で代わりにする
+            (学習と planner=rl では、学習したときと同じく渡す)。
         step_reward_fn: ステップごとの報酬。省略すると 0。
         episode_reward_fn: エピソードの終わりに足す報酬。省略すると 0。
     """
@@ -181,12 +264,16 @@ class CueSheetEnv(gym.Env):
         briefs: dict | Sequence[dict],
         catalog: list | dict,
         *,
+        curves: dict | Sequence[dict] | None = None,
         step_reward_fn: StepRewardFn | None = None,
         episode_reward_fn: EpisodeRewardFn | None = None,
     ) -> None:
         self.briefs = [briefs] if isinstance(briefs, dict) else list(briefs)
         if not self.briefs:
             raise ValueError("brief が 1 つもない")
+        curves_list = [] if curves is None else [curves] if isinstance(curves, dict) else curves
+        self._curves = {c["song_id"]: c for c in curves_list}
+        self._profiles: dict[int, np.ndarray] = {}
         self.clips = catalog_clips(catalog)
         self._clips_by_id = {c["id"]: c for c in self.clips}
         self.step_reward_fn = step_reward_fn
@@ -196,6 +283,7 @@ class CueSheetEnv(gym.Env):
         self.action_space = gym.spaces.MultiDiscrete(ACTION_NVEC)
 
         self.brief: dict = {}
+        self._profile = np.zeros((0, 1 + len(DRUMS)))
         self._phrases: list[Phrase] = []
         self._t = 0
         self._sections_out: list[dict] = []
@@ -213,6 +301,10 @@ class CueSheetEnv(gym.Env):
         if index is None:
             index = int(self.np_random.integers(len(self.briefs)))
         self.brief = self.briefs[index]
+        if index not in self._profiles:  # 曲ごとに 1 回だけ計算する
+            curves = self._curves.get(self.brief["song_id"])
+            self._profiles[index] = bar_profile(self.brief, curves)
+        self._profile = self._profiles[index]
         self._phrases = split_phrases(self.brief)
         self._t = 0
         self._sections_out = []
@@ -414,11 +506,19 @@ class CueSheetEnv(gym.Env):
         brief, phrase, sec = self.brief, self.phrase, self.section
         start, end = sec["bars"]
 
-        features = [_clip01(sec[k]) for k in ("energy", "low", "high", "density")]
+        features = [_clip01(sec[k]) for k in ("energy", "low", "high", "brightness", "density")]
         features += _one_hot(sec["trend"], TRENDS)
         features += _one_hot(sec["label"], LABELS)
 
         sections = brief["sections"]
+        features += song_outlook(sections, phrase.section, brief["n_bars"])
+
+        # 今のフレーズ (区間の終わりの残りも含む) の小節ごとの盛り上がりと、打楽器の強さの平均。
+        # 4 小節に満たなければ、最後の小節の値を繰り返す
+        rows = self._profile[phrase.bar : phrase.bar + phrase.n_bars + phrase.tail_bars]
+        energy = [float(rows[min(k, len(rows) - 1), 0]) for k in range(PHRASE_BARS)]
+        features += energy + [float(v) for v in rows[:, 1:].mean(axis=0)]
+
         has_next = phrase.section + 1 < len(sections)
         next_energy = sections[phrase.section + 1]["energy"] if has_next else 0.0
         prev = self._clips_by_id.get(self._run_clip) if self._run_clip else None

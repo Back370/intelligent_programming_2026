@@ -8,13 +8,18 @@ import random
 import numpy as np
 import pytest
 
+from src.eval.rule_eval import make_bars
+from src.eval.sample_videos import synth_curves
 from src.policy.actions import FLASH_LIMIT_PER_SEC, PRESET_NAMES, flash_rate
+from src.policy.baselines import rule_policy, run_episode
 from src.policy.env import (
     OBS_DIM,
     CueSheetEnv,
     Phrase,
+    bar_profile,
     make_concept,
     pick_candidates,
+    song_outlook,
     split_phrases,
 )
 from src.policy.validate_cue import validate_cue_sheet
@@ -187,3 +192,85 @@ def test_episode_reward_gets_brief_and_info_has_sheet(brief, catalog):
     assert seen == [brief]
     assert info["song_id"] == brief["song_id"]
     assert info["cue_sheet"] == env.cue_sheet()
+
+
+# ── 観測: 曲全体の見通しと、今のフレーズの小節ごとの値 ─────────────
+
+
+def test_song_outlook_sees_previous_next_and_peak_ahead(brief):
+    # brief: intro 0.23 → build 0.55 → drop 0.95 → break 0.3 → outro 0.15 (49 小節)
+    out = song_outlook(brief["sections"], 1, brief["n_bars"])
+
+    prev, has_prev, next_label = out[0], out[1], out[2:8]
+    rel, rank, peak_ahead, bars_to_peak = out[8:]
+    assert (prev, has_prev) == (0.23, 1.0)
+    assert next_label == [0, 0, 1, 0, 0, 0]  # 次は drop
+    assert rel == pytest.approx(0.55 / 0.95)
+    assert rank == pytest.approx(3 / 4)  # 他の 4 区間のうち 3 つより盛り上がる
+    assert (peak_ahead, bars_to_peak) == (0.95, pytest.approx(8 / 49))
+
+
+def test_song_outlook_tells_a_bigger_drop_is_coming():
+    """この後にもっと大きな drop が来ることが、最初の drop の観測から分かる。"""
+    sections = [
+        make_section("s0", "drop", 0, 7, 0.7),
+        make_section("s1", "break", 8, 11, 0.2),
+        make_section("s2", "drop", 12, 19, 1.0),
+    ]
+
+    first, last = song_outlook(sections, 0, 20), song_outlook(sections, 2, 20)
+
+    assert first[8:] == [pytest.approx(0.7), 0.5, 1.0, pytest.approx(12 / 20)]
+    assert first[1] == 0.0 and first[2:8] == [0, 0, 0, 1, 0, 0]  # 前はなく、次は break
+    assert last[8:] == [1.0, 1.0, 0.0, 1.0]  # 最も盛り上がる区間で、この先に区間はない
+
+
+def test_bar_profile_energy_is_what_arc_compares(brief, catalog):
+    """小節ごとの盛り上がりは、ルール評価の arc が映像の強さと比べる量と同じ。"""
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+    curves = synth_curves(sheet, song_id=brief["song_id"])
+
+    profile = bar_profile(brief, curves)
+
+    assert profile.shape == (brief["n_bars"], 4)
+    assert profile[:, 0] == pytest.approx(make_bars(curves, sheet).energy)
+    assert ((profile >= 0) & (profile <= 1)).all()
+    # 打楽器は drop のほうが intro より強い
+    assert profile[16:32, 1].mean() > profile[0:8, 1].mean()
+
+
+def test_bar_profile_without_curves_uses_section_energy(brief):
+    profile = bar_profile(brief)
+
+    assert profile[:8, 0] == pytest.approx([0.23] * 8)
+    assert profile[16:32, 0] == pytest.approx([0.95] * 16)
+    assert not profile[:, 1:].any()
+
+
+def test_observation_changes_inside_a_long_section(catalog):
+    """1 つの区間が長くても、curves.json があればフレーズごとに観測が変わる。"""
+    brief = make_brief([make_section("s0", "drop", 0, 15, 0.8)])
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+    curves = synth_curves(sheet, song_id=brief["song_id"])
+    curves["rms"] = list(np.linspace(0, 1, curves["n_frames"]))  # だんだん盛り上がる
+
+    observations = []
+    for env in (CueSheetEnv(brief, catalog), CueSheetEnv(brief, catalog, curves=curves)):
+        obs, _ = env.reset(seed=0)
+        env.step([0, 2, 0, 0])
+        observations.append((obs, env.observation()))
+
+    (plain_first, plain_second), (with_first, with_second) = observations
+    phrase = slice(-(OBS_DIM - 26), None)  # 区間・見通し (26 次元) より後ろ
+    assert plain_first[:26] == pytest.approx(plain_second[:26])
+    assert with_first[:26] == pytest.approx(with_second[:26])
+    assert not np.allclose(with_first[phrase], with_second[phrase])
+
+
+def test_curves_of_other_song_are_not_used(brief, catalog):
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+    other = synth_curves(sheet, song_id="ffffffffffff")
+
+    obs, _ = CueSheetEnv(brief, catalog, curves=[other]).reset(seed=0)
+
+    assert obs == pytest.approx(CueSheetEnv(brief, catalog).reset(seed=0)[0])
