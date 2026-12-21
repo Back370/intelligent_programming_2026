@@ -6,6 +6,7 @@ from src.policy.baselines import (
     HOLD_BARS,
     LABEL_PRESETS,
     RandomPolicy,
+    inverted_policy,
     rule_policy,
     run_episode,
 )
@@ -79,7 +80,7 @@ def test_rule_policy_build_starts_from_first_preset(catalog):
 def test_baselines_pass_validation_on_random_songs(catalog):
     for i in range(100):
         brief = random_brief(random.Random(i))
-        for policy in (RandomPolicy(seed=i), rule_policy):
+        for policy in (RandomPolicy(seed=i), rule_policy, inverted_policy):
             sheet = run_episode(CueSheetEnv(brief, catalog), policy, seed=i)
 
             assert validate_cue_sheet(sheet, brief=brief, catalog=catalog) == []
@@ -103,3 +104,18 @@ def test_rule_policy_avoids_clip_too_flashy_for_target_speed():
 
     cue = sheet["sections"][0]["cues"][0]
     assert (cue["clip"], cue["speed"]) == ("laser_sweep_01", 2)
+
+
+def test_inverted_policy_picks_less_motion_for_higher_energy():
+    """ルールベース方策の逆: エネルギーの高い区間ほど motion の小さい素材を遅く流す。"""
+    energies = [0.05, 0.3, 0.7, 0.95]
+    brief = make_brief(
+        [make_section(f"s{i}", "verse", 8 * i, 8 * i + 7, e) for i, e in enumerate(energies)]
+    )
+
+    sheet = run_episode(CueSheetEnv(brief, [dict(c) for c in CLIPS]), inverted_policy)
+
+    motions = [np.mean([c["motion"] for c in cs]) for cs in chosen_clips(sheet).values()]
+    assert motions == sorted(motions, reverse=True)
+    speeds = [sec["cues"][0]["speed"] for sec in sheet["sections"]]
+    assert speeds[-1] < speeds[0]

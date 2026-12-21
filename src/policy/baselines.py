@@ -9,6 +9,10 @@
 - 同じ素材を一定時間 (HOLD_BARS) 続けてから切り替える
 - 効果プリセットは区間の種類ごとの並び (LABEL_PRESETS) から、フレーズ (4 小節) ごとに順に替える。
   素材を続けている間も演出は変わる (VJ が拡大・分割・モノクロなどを次々にかけるのと同じ)
+
+逆向き方策 (inverted_policy) は、ルールベース方策と逆に選ぶ、わざと曲に合わない方策。
+比較実験の基準ではなく、LLM 審査役が「人なら迷わない差」を見分けられるかを確かめるのに使う
+(docs/architecture.md §5.2 の対策 3、src/judge/probe.py)。
 """
 
 from __future__ import annotations
@@ -193,3 +197,25 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
         }
     )
     return [int(clip_i), speed_i, preset_i, transition_i]
+
+
+INVERTED_ENERGY = 0.5
+"""逆向き方策が「盛り上がる区間」と見なす energy の下限。"""
+
+
+def inverted_policy(env: CueSheetEnv) -> list[int]:
+    """ルールベース方策の逆。盛り上がる区間ほど動きの小さい素材を遅く・加工なしで流し、
+    静かな区間ほど動きの大きい素材を速く・点滅させて流す。切替はいつも glitch。
+    """
+    clip_mask, speed_mask, preset_mask, transition_mask = env.masks()
+    energy = env.section["energy"]
+    loud = energy >= INVERTED_ENERGY
+    target = 1 - energy
+
+    allowed = np.flatnonzero(clip_mask)
+    clip_i = int(min(allowed, key=lambda i: (abs(env.candidates[i]["motion"] - target), i)))
+    speed_i = _nearest_allowed(speed_mask, SPEEDS.index(0.25 if loud else 2))
+    preset = PRESET_NAMES.index("plain" if loud else "kick_strobe")
+    preset_i = preset if preset_mask[preset] else PRESET_NAMES.index("plain")
+    transition_i = _nearest_allowed(transition_mask, TRANSITION_NAMES.index("glitch"))
+    return [clip_i, speed_i, preset_i, transition_i]
