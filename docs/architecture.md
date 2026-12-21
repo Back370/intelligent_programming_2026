@@ -381,6 +381,7 @@ M5-04 で測定結果をもとに選び、この表に結果を書く。
 │   └── frame.schema.json         # 🅱 + 🅲
 ├── src/
 │   ├── pipeline.py               # ①→②→③→⑤ のつなぎ (🅰)
+│   ├── trace.py                  # 実行の記録 (途中の値と判断の理由。data/<song_id>/<run_id>/trace/) (🅰)
 │   ├── extract/                  # ① extract_params.py (🅱、既存)
 │   ├── policy/                   # ② actions.py / env.py / baselines.py / plan.py / train_ppo.py / validate_cue.py (🅰)
 │   ├── judge/                    # ④' 審査プロンプトと呼び出し (🅰)

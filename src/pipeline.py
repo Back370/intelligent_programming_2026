@@ -7,6 +7,14 @@
 置き場所 (docs/data_model.md §0):
     data/<song_id>/brief.json, curves.json      … 曲ごと
     data/<song_id>/<run_id>/cue.json, frames.json … 実行ごと
+    data/<song_id>/<run_id>/trace/               … 実行の記録 (src/trace.py)
+
+実行の記録: 各段の途中の値と判断の理由を trace/ に残す (あとで人や AI が振り返ってデバッグする
+ため)。run.json が全体のまとめで、段ごとに extract / plan / render.jsonl。--no-trace で切れる。
+
+使い方:
+    python -m src.pipeline song.wav [--planner rule] [--model <path>] [--preview] [--no-play]
+        [--no-trace]
 """
 
 from __future__ import annotations
@@ -17,6 +25,7 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 
+from src import trace
 from src.extract.extract_params import extract as extract_params
 from src.policy.plan import write_cue
 from src.render.render import render as render_frames
@@ -61,12 +70,12 @@ def plan(
     return write_cue(brief_path, catalog_path, run_dir, planner, model_path=model_path)
 
 
-def render(cue_path: Path, curves_path: Path, run_dir: Path) -> Path:
+def render(cue_path: Path, curves_path: Path, run_dir: Path, audio: Path | None = None) -> Path:
     """③ JPEG フレームと frames.json (frame-1) を run_dir に書き、frames.json のパスを返す。
 
-    担当: B。
+    audio を渡すと、曲の音声つきの評価用の映像 (preview.mp4) も書く。担当: B。
     """
-    return render_frames(cue_path, curves_path, run_dir)
+    return render_frames(cue_path, curves_path, run_dir, audio=audio)
 
 
 def play(frames_path: Path, audio_path: Path) -> None:
@@ -80,18 +89,42 @@ def run(
     data_dir: Path = DATA_DIR,
     catalog_path: Path = CATALOG_PATH,
     model_path: Path | None = None,
-) -> None:
-    """音声ファイル 1 つを ①→②→③→⑤ に通す。"""
+    preview: bool = False,
+    play_audio: bool = True,
+    record: bool = True,
+) -> Path:
+    """音声ファイル 1 つを ①→②→③→⑤ に通し、実行ごとの出力の場所 (run_dir) を返す。
+
+    preview なら評価用の映像 (preview.mp4) も作る。play_audio が False なら ⑤ を飛ばす。
+    record なら run_dir/trace/ に実行の記録を残す。
+    """
     if planner not in PLANNERS:
         raise ValueError(f"planner は {PLANNERS} のどれか: {planner!r}")
     song_dir = data_dir / make_song_id(audio_path)
     run_dir = song_dir / make_run_id()
     run_dir.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "audio": audio_path,
+        "song_id": song_dir.name,
+        "run_id": run_dir.name,
+        "planner": planner,
+        "model": model_path,
+        "catalog": catalog_path,
+        "preview": preview,
+        "play": play_audio,
+    }
 
-    brief_path, curves_path = extract(audio_path, song_dir)
-    cue_path = plan(brief_path, catalog_path, run_dir, planner, model_path)
-    frames_path = render(cue_path, curves_path, run_dir)
-    play(frames_path, audio_path)
+    with trace.recording(run_dir / "trace" if record else None, meta=meta):
+        with trace.stage("extract"):
+            brief_path, curves_path = extract(audio_path, song_dir)
+        with trace.stage("plan"):
+            cue_path = plan(brief_path, catalog_path, run_dir, planner, model_path)
+        with trace.stage("render"):
+            frames_path = render(cue_path, curves_path, run_dir, audio_path if preview else None)
+        if play_audio:
+            with trace.stage("play"):
+                play(frames_path, audio_path)
+    return run_dir
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -101,8 +134,19 @@ def main(argv: list[str] | None = None) -> None:
         "--planner", choices=PLANNERS, default="rule", help="演出の計画を立てる方策"
     )
     parser.add_argument("--model", type=Path, default=None, help="rl のときの学習した方策")
+    parser.add_argument("--preview", action="store_true", help="評価用の映像 (preview.mp4) も作る")
+    parser.add_argument("--no-play", action="store_true", help="⑤ (M5GO での再生) を飛ばす")
+    parser.add_argument("--no-trace", action="store_true", help="実行の記録 (trace/) を残さない")
     args = parser.parse_args(argv)
-    run(args.audio, planner=args.planner, model_path=args.model)
+    run_dir = run(
+        args.audio,
+        planner=args.planner,
+        model_path=args.model,
+        preview=args.preview,
+        play_audio=not args.no_play,
+        record=not args.no_trace,
+    )
+    print(run_dir)
 
 
 if __name__ == "__main__":
