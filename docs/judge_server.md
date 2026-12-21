@@ -2,7 +2,7 @@
 
 LLM 審査役 (`docs/architecture.md` §5) のモデルを動かすサーバーの置き方。Modal の GPU と、手元の Windows の PC の GPU のどちらでも、**同じサーバーを同じ API で**動かす。呼ぶ側 (`src/judge/judge.py`) は `--base-url` を変えるだけで切り替えられる。
 
-> **この文書の状態 (2026-12-21)**: GPU のある環境ではまだ動かしていない。確かめたのは起動コマンドの組み立て (テスト)、Modal のアプリ定義の読み込み、`docker compose config` だけ。メモリと費用の数字は見積もり。動かしたら §8 を更新する。
+> **この文書の状態 (2026-12-21)**: Modal (L40S) では動かして確かめた (§10)。Windows の PC ではまだ動かしていないので、§3・§7 の Windows の数字は Modal での実測からの計算。
 
 ## 1. 全体像
 
@@ -44,7 +44,7 @@ LLM 審査役 (`docs/architecture.md` §5) のモデルを動かすサーバー�
 
 | | Modal | Windows の PC |
 |---|---|---|
-| GPU | L40S (48GB) | NVIDIA の GPU。**VRAM 32GB を推奨** (RTX 5090 など)。24GB では載らないおそれが高い (§4、未確認) |
+| GPU | L40S (48GB) | NVIDIA の GPU。**VRAM 32GB を推奨** (RTX 5090 など)。24GB (RTX 4090 など) はぎりぎりで、91 秒の曲までなら設定を絞れば載る計算 (§4、未確認) |
 | ドライバ | (Modal が用意) | CUDA 13.2 に対応するもの。PowerShell の `nvidia-smi` で `CUDA Version` が 13.2 以上 |
 | ソフト | `modal` (`uv tool install modal` → `modal setup`) | WSL 2、Docker Desktop (WSL 2 バックエンド)。確認: `docker run --rm --gpus all nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi` |
 | ディスク | (Volume) | Docker 用に 50GB 以上 (イメージ約 10GB + 重み約 28GB + コンパイル結果) |
@@ -54,12 +54,21 @@ LLM 審査役 (`docs/architecture.md` §5) のモデルを動かすサーバー�
 
 vLLM は起動時に次の順で VRAM を使う。
 
-1. 重みを置く: 約 20GB (4 ビットの本体約 17GB + 量子化していない画像・音声の読み取り部分と語彙の表。見積もり)
-2. 見積もり用のダミーの入力 (320×240 のコマを `JUDGE_MAX_IMAGES` 枚 + モデルが受け取れる最長 (300 秒) の音声 1 本) で、計算に一時的に使う量を測る
-3. CUDA graph を作る (`JUDGE_ENFORCE_EAGER=1` なら作らない)
-4. VRAM 全体 × `JUDGE_GPU_MEMORY_UTILIZATION` までの残りを、会話の履歴 (KV キャッシュ) に使う。1 トークン約 96KB (48 層 × KV ヘッド 4 × 128 次元 × K と V × bf16) なので、32,768 トークンで約 3.2GB
+1. 重みを置く: **19.2GiB** (実測。4 ビットの本体と、量子化していない画像・音声の読み取り部分と語彙の表)。CUDA などのぶんを足すと 19.5GiB
+2. 見積もり用のダミーの入力で、計算に一時的に使う量を測る: 0.3GiB (実測)
+3. CUDA graph を作る: 0.1GiB (実測。`JUDGE_ENFORCE_EAGER=1` なら作らない)
+4. VRAM 全体 × `JUDGE_GPU_MEMORY_UTILIZATION` までの残りを、会話の履歴 (KV キャッシュ) に使う。1 トークン約 97KB (実測。L40S では 20.2GiB で 217,088 トークン) なので、32,768 トークンで約 3.1GiB
 
-1 回の問い合わせの長さ (見積もり): 1 コマ (320×240) 約 80 トークン、音声 1 秒約 12.5 トークン。2 案を 1 秒 1 コマで渡すと、91 秒の曲で約 1.6 万トークン、120 秒の曲で約 2.1 万トークン。
+合わせると、重みなどで約 20GiB + 履歴。GPU ごとの見込み (計算。Windows では画面の表示などで 1GiB ほど少なくなることがある):
+
+| VRAM | `JUDGE_GPU_MEMORY_UTILIZATION` | 履歴に使える量 | 設定 |
+|---|---|---|---|
+| 48GB (L40S) | 0.90 | 約 20GiB (21 万トークン) | 既定のまま (実測) |
+| 32GB (RTX 5090) | 0.90 | 約 9GiB (9 万トークン) | 既定のまま |
+| 24GB (RTX 4090) | 0.95 | 約 2GiB (2 万トークン) | `JUDGE_MAX_MODEL_LEN=18432`、`JUDGE_MAX_NUM_SEQS=1`。91 秒の曲 (約 1.7 万トークン) まで。画面を別の GPU で出すこと |
+| 16GB 以下 | | 載らない | |
+
+1 回の問い合わせの長さ: 1 コマ (320×240) 約 80 トークン、音声 1 秒約 12.5 トークン。2 案を 1 秒 1 コマで渡すと、91 秒の曲で **16,716 トークン** (実測)、120 秒の曲で約 2.2 万トークン (計算)。
 
 | 環境変数 | 既定 | 意味 | 下げると |
 |---|---|---|---|
@@ -102,12 +111,13 @@ Modal と Windows で同じキーを使ってよい。漏れたら作り直し�
 uv tool install modal && modal setup                          # 最初の 1 回 (ログイン)
 modal secret create auto-vj-judge JUDGE_API_KEY=<キー>         # 最初の 1 回
 modal run src/judge/serve/modal_app.py                        # 重みを Volume に取ってくる (GPU は使わない)
-modal deploy src/judge/serve/modal_app.py                     # サーバーを置く。URL (https://...modal.run) が出る
+modal deploy src/judge/serve/modal_app.py                     # サーバーを置く。URL (https://<ユーザー名>--auto-vj-judge-judgeserver.us-east.modal.direct) が出る
 curl -H "Authorization: Bearer $JUDGE_API_KEY" https://<URL>/v1/models   # 確認
 ```
 
 - 問い合わせがあると GPU が起動し、5 分間問い合わせがなければ止まる。止まっているあいだは GPU の料金はかからない。
-- 止まった状態からの最初の問い合わせは、起動 (重みの読み込みとコンパイル) を待つので数分かかる。`client.py` の待ち時間は 600 秒。先に `curl https://<URL>/health` を叩いて起こしておくとよい。
+- 止まった状態からの起動は約 2 分 (実測。重みの読み込み約 30 秒など)。いちばん最初だけ、vLLM のコンパイルが入って約 3 分。2 回目からはコンパイル結果を Volume から読む。
+- 起動中の問い合わせには、Modal が待たずに `503 {"error":"no upstreams available"}` を返す。本文が大きい (審査は base64 で約 23MB) と、受け取りきる前に接続を切られて `Broken pipe` になる。`client.py` はこれらのエラーが出たら、軽い `GET /models` を 10 秒おきに送って起動しきるのを待ち (最大 20 分)、それから送り直す。呼ぶ側は何もしなくてよい。
 - 同時に動かすのは 1 台まで (`max_containers=1`)。
 - 使わなくなったら `modal app stop auto-vj-judge`。Volume を消すときは `modal volume delete auto-vj-judge-hf-cache` (次に使うときは重みを取り直す)。
 
@@ -146,11 +156,20 @@ python -m src.judge.judge data/<song_id>/ --audio <曲の音声> \
 | | 目安 |
 |---|---|
 | L40S | 1 秒 $0.000553 (1 時間約 $2.0)。2026-12 の料金表。使う前に https://modal.com/pricing で確かめる |
-| 1 回の審査 | 1 件 10 秒前後と見ている (未計測)。750 ペア × 順番を入れ替えて 2 回 = 1,500 回で約 4 時間、約 $8 |
-| 起動 | 止まった状態からの起動ごとに数分ぶん。最後の問い合わせのあと 5 分ぶん |
-| 重みの取得 | CPU だけ。1 回 |
+| 1 回の審査 | 91 秒の曲で 1 件 4〜7 秒 (実測)。750 ペア × 順番を入れ替えて 2 回 = 1,500 回で約 2.5 時間、約 $5 |
+| 起動 | 止まった状態からの起動ごとに約 2 分ぶん (約 $0.07)。最後の問い合わせのあと 5 分ぶん (約 $0.17) |
+| 重みの取得 | CPU だけ。1 回 (約 2 分) |
 
 ## 10. 確認状況
 
-- 確かめたこと: 起動コマンドの組み立てと API キーの検査 (`tests/judge/test_serve.py`)、Dockerfile と `launch.py` の vLLM の版の一致、ポートを 127.0.0.1 にだけ公開していること、Modal のアプリ定義の読み込み (modal 1.7.1)、`docker compose config`。vLLM 0.35.0 が `Qwen3OmniMoeForConditionalGeneration` を thinker として読むこと (vLLM のテストと対応表)。
-- **未確認**: 実際の GPU での起動、VRAM の量、1 回の審査の時間、AWQ 4 ビット版の MoE が L40S (sm_89) と RTX 50 系 (sm_120) で動くこと、音声 (mp3 など) を送れること、Modal で 1 回の問い合わせ (base64 で数 MB〜十数 MB) が通ること、Docker のイメージのビルド。
+**Modal (L40S) で確かめたこと (2026-12-21)**
+
+- 重みの取得 (`modal run`、約 2 分)、サーバーの配置 (`modal deploy`)、起動 (最初は約 3 分、2 回目から約 2 分)。
+- VRAM: 重み 19.2GiB、一時的な計算 0.3GiB、CUDA graph 0.1GiB、履歴 20.2GiB (217,088 トークン)。
+- 本番と同じ大きさの問い合わせ: 91 秒の合成音声 (wav、44.1kHz ステレオ) と 2 案 × 91 コマ (320×240 JPEG) を `judge.py` と同じ形 (`build_content`) で送り、構造化出力の判定が日本語の理由付きで返った。入力 16,716 トークン、出力 83 トークン、1 件 4〜7 秒。送った量は base64 で約 23MB。
+- 止まった状態からの最初の問い合わせが、`client.py` の待ち直しで通ること。
+- 起動のログに、最後の層の一部の重みが float16 で保存されていて bfloat16 に変換した、という警告が 7 件出る。読み込み時に変換されるだけなので、そのままにしている。
+
+**Modal 以外で確かめたこと**: 起動コマンドの組み立てと API キーの検査 (`tests/judge/test_serve.py`)、Dockerfile と `launch.py` の vLLM の版の一致、ポートを 127.0.0.1 にだけ公開していること、`docker compose config`。
+
+**未確認**: Windows の PC での起動 (Docker のイメージのビルド、RTX 50 系 (sm_120) で AWQ 4 ビット版の MoE が動くか、VRAM の量)、本物の曲と本物の映像での判定の質 (JDG-02 で測る)、wav 以外の音声 (mp3 など)。
