@@ -66,7 +66,9 @@ def load_songs(data_dir: Path, song_ids: list[str] | None = None) -> tuple[list,
 
 def make_env(briefs: list, curves: list, catalog: dict, alpha: float = 1.0) -> CueSheetEnv:
     """学習用の環境。reset のたびに曲を 1 つ選び、エピソードの終わりに軽量版の報酬を出す。"""
-    return CueSheetEnv(briefs, catalog, episode_reward_fn=ProxyReward(curves, catalog, alpha))
+    return CueSheetEnv(
+        briefs, catalog, curves=curves, episode_reward_fn=ProxyReward(curves, catalog, alpha)
+    )
 
 
 def new_model(env: CueSheetEnv, seed: int | None = None) -> MaskablePPO:

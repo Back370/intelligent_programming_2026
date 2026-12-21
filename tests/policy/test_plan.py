@@ -27,7 +27,26 @@ def test_catalog_version_is_taken_from_catalog(brief, catalog):
 
 def test_rl_needs_model(brief, catalog):
     with pytest.raises(ValueError, match="--model"):
-        make_cue_document(brief, catalog, "rl", RUN_ID)
+        make_cue_document(brief, catalog, "rl", RUN_ID, curves={})
+
+
+def test_write_cue_reads_curves_next_to_brief(tmp_path, brief, catalog, monkeypatch):
+    seen = {}
+
+    def fake(brief, catalog, planner, run_id, seed=None, model_path=None, curves=None):
+        seen["curves"] = curves
+        raise RuntimeError("ここで止める")
+
+    monkeypatch.setattr("src.policy.plan.make_cue_document", fake)
+    brief_path, catalog_path = tmp_path / "brief.json", tmp_path / "clip_catalog.json"
+    brief_path.write_text(json.dumps(brief), encoding="utf-8")
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    (tmp_path / "curves.json").write_text('{"song_id": "x"}', encoding="utf-8")
+
+    with pytest.raises(RuntimeError):
+        write_cue(brief_path, catalog_path, tmp_path / RUN_ID, "rule")
+
+    assert seen["curves"] == {"song_id": "x"}
 
 
 def test_write_cue_uses_run_dir_name_as_run_id(tmp_path, brief, catalog):

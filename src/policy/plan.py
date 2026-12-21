@@ -4,10 +4,13 @@ src/pipeline.py の plan() から呼ぶ。書き出す前に validate_cue.py で
 通らなければ書かずに止める (docs/testing.md §0 の 1)。
 
 planner=rl は学習した方策 (models/<version>/<checkpoint>.zip、src/policy/ppo.py) を --model で渡す。
+方策の観測に curves.json も使うので、planner=rl では brief.json と同じフォルダの curves.json
+(または --curves) が要る。
 
 使い方:
     python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ \\
-        [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>]
+        [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>] \\
+        [--curves data/<song_id>/curves.json]
 """
 
 from __future__ import annotations
@@ -56,10 +59,17 @@ def make_cue_document(
     run_id: str,
     seed: int | None = None,
     model_path: Path | None = None,
+    curves: dict | None = None,
 ) -> dict:
-    """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。"""
+    """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。
+
+    curves (curves.json の中身) は方策の観測に使う。planner=rl では必ず渡す
+    (学習したときと同じ観測にするため)。
+    """
+    if planner == "rl" and curves is None:
+        raise ValueError("planner=rl には curves.json が要る (学習したときと同じ観測にするため)")
     policy, info = _policy(planner, seed, model_path)
-    sheet = run_episode(CueSheetEnv(brief, catalog), policy, seed=seed)
+    sheet = run_episode(CueSheetEnv(brief, catalog, curves=curves), policy, seed=seed)
     doc = {
         "schema_version": "cue-envelope-2",
         "song_id": brief["song_id"],
@@ -82,12 +92,24 @@ def write_cue(
     planner: str,
     seed: int | None = None,
     model_path: Path | None = None,
+    curves_path: Path | None = None,
 ) -> Path:
-    """run_dir/cue.json を書き、そのパスを返す。run_id は run_dir の名前。"""
+    """run_dir/cue.json を書き、そのパスを返す。run_id は run_dir の名前。
+
+    curves_path を省略すると、brief.json と同じフォルダの curves.json を (あれば) 使う。
+    """
     brief = json.loads(brief_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    curves_path = curves_path or brief_path.parent / "curves.json"
+    curves = json.loads(curves_path.read_text(encoding="utf-8")) if curves_path.is_file() else None
     doc = make_cue_document(
-        brief, catalog, planner, run_id=run_dir.name, seed=seed, model_path=model_path
+        brief,
+        catalog,
+        planner,
+        run_id=run_dir.name,
+        seed=seed,
+        model_path=model_path,
+        curves=curves,
     )
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -104,9 +126,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--planner", choices=("random", "rule", "rl"), default="rule")
     parser.add_argument("--seed", type=int, default=None, help="random のときの乱数の種")
     parser.add_argument("--model", type=Path, default=None, help="rl のときの学習した方策")
+    parser.add_argument(
+        "--curves", type=Path, default=None, help="curves.json (省略すると brief.json の隣)"
+    )
     args = parser.parse_args(argv)
     path = write_cue(
-        args.brief, args.catalog, args.run_dir, args.planner, seed=args.seed, model_path=args.model
+        args.brief,
+        args.catalog,
+        args.run_dir,
+        args.planner,
+        seed=args.seed,
+        model_path=args.model,
+        curves_path=args.curves,
     )
     print(path)
 
