@@ -83,7 +83,7 @@
           "enum": [0.25, 0.5, 1, 2]
         },
         "effect_preset": {
-          "description": "効果プリセットの名前 (方策が選ぶ 10 種類のどれか)。レンダラは effects を見て描く",
+          "description": "効果プリセットの名前 (方策が選ぶ 19 種類のどれか)。レンダラは effects を見て描く",
           "type": "string",
           "minLength": 1
         },

@@ -39,8 +39,54 @@ EFFECT_PRESETS: dict[str, list[dict]] = {
         {"type": "strobe", "driver": "kick", "amount": 0.6},
         {"type": "brightness", "driver": "kick", "amount": 0.4},
     ],
+    # ここから下は、絵の形や色の系統を変える演出 (分割・鏡・モノクロ・反転・残像など)。
+    # 盛り上がる区間で使うものには、キックに合わせた明るさか拡大を必ず入れる (拍に乗せるため)
+    "split_grow": [
+        {"type": "split", "driver": "cue_phase", "amount": 1.0},
+        {"type": "zoom", "driver": "kick", "amount": 0.3},
+        {"type": "brightness", "driver": "kick", "amount": 0.6},
+    ],
+    "split_beat": [
+        {"type": "split", "driver": "bar_phase", "amount": 1.0},
+        {"type": "brightness", "driver": "kick", "amount": 0.6},
+    ],
+    "mono_kick": [
+        {"type": "mono", "driver": "const", "amount": 1.0},
+        {"type": "brightness", "driver": "kick", "amount": 0.6},
+        {"type": "zoom", "driver": "kick", "amount": 0.3},
+    ],
+    "mono_fade": [
+        {"type": "mono", "driver": "cue_phase", "amount": 1.0},
+        {"type": "hue_shift", "driver": "rms", "amount": 0.2},
+    ],
+    "mirror_spin": [
+        {"type": "mirror", "driver": "const", "amount": 1.0},
+        {"type": "rotate", "driver": "cue_phase", "amount": 1.0},
+        {"type": "brightness", "driver": "kick", "amount": 0.3},
+    ],
+    "mirror_snare": [
+        {"type": "mirror", "driver": "snare", "amount": 1.0},
+        {"type": "brightness", "driver": "kick", "amount": 0.6},
+        {"type": "zoom", "driver": "kick", "amount": 0.3},
+    ],
+    "invert_snare": [
+        {"type": "invert", "driver": "snare", "amount": 1.0},
+        {"type": "brightness", "driver": "kick", "amount": 0.6},
+        {"type": "zoom", "driver": "kick", "amount": 0.3},
+    ],
+    "pixel_snare": [
+        {"type": "pixelate", "driver": "snare", "amount": 0.8},
+        {"type": "brightness", "driver": "kick", "amount": 0.6},
+        {"type": "rgb_shift", "driver": "high", "amount": 0.3},
+    ],
+    "feedback_trail": [
+        {"type": "feedback", "driver": "const", "amount": 0.8},
+        {"type": "hue_shift", "driver": "cue_phase", "amount": 0.5},
+        {"type": "brightness", "driver": "kick", "amount": 0.3},
+    ],
 }
-"""効果プリセット 10 種類。キューシートには名前 (effect_preset) と中身 (effects) の両方を書く。"""
+"""効果プリセット 19 種類。キューシートには名前 (effect_preset) と中身 (effects) の両方を書く。
+足すときは末尾に足す (並びの番号が行動の値なので)。"""
 
 PRESET_NAMES: tuple[str, ...] = tuple(EFFECT_PRESETS)
 
@@ -78,7 +124,13 @@ _STROBE_HITS_PER_BEAT = {
     "mid": 1.0,
     "high": 1.0,
     "rms": 1.0,
+    "cue_phase": 0.0,
+    "bar_phase": 0.25,
+    "const": 0.0,
 }
+FLASHING_TYPES = ("strobe", "invert")
+"""driver に合わせて明暗が大きく入れ替わる加工。cue_phase と const は cue の中で 1 回しか
+入れ替わらないので点滅に数えない (_STROBE_HITS_PER_BEAT で 0)。bar_phase は 1 小節に 1 回。"""
 
 
 def clip_flash_rate(clip: dict, speed: float) -> float:
@@ -91,10 +143,12 @@ def clip_flash_rate(clip: dict, speed: float) -> float:
 
 
 def effects_flash_rate(effects: Iterable[dict], bpm: float) -> float:
-    """効果の strobe による点滅回数 (1 秒あたり) の見積もり。strobe 以外は数えない。"""
+    """効果の strobe と invert による点滅回数 (1 秒あたり) の見積もり。ほかは数えない。"""
     beats_per_sec = bpm / 60.0
     return sum(
-        _STROBE_HITS_PER_BEAT[e["driver"]] * beats_per_sec for e in effects if e["type"] == "strobe"
+        _STROBE_HITS_PER_BEAT[e["driver"]] * beats_per_sec
+        for e in effects
+        if e["type"] in FLASHING_TYPES
     )
 
 
