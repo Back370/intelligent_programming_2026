@@ -94,6 +94,7 @@
 | ent_coef | 0.01 (同じ無難な選択の繰り返しを防ぐ。単調なら上げる) |
 | 総ステップ数 | まず 200k。報酬が頭打ちになるまで延ばす。学習は n_steps の倍数で止まるので、最後の途中保存は 200704 のような名前になる |
 | 学習・保存 | `src/policy/train_ppo.py`。途中保存は `models/<version>/<checkpoint>.zip` (例: `models/ppo-v1/200k.zip`) で、フォルダ名とファイル名を cue.json の `policy.version` / `checkpoint` にする。学習した方策で 1 曲を書くときは確率が最も高い行動を選ぶ (`src/policy/ppo.py`) |
+| 学習の記録 | 学習 1 回ごとに `logs/train/<YYYYMMDD-HHMMSS-乱数>-<version>/` を作り、`run.json` (設定・Git のコミット・結果・途中保存・本物との照合)、`progress.csv` (n_steps ごとの報酬・損失・エントロピーなど)、`train.log` (表示した文) を残す。設定を変えた学習どうしを比べるため |
 | 比較の基準 | ランダム方策、ルールベース方策 (エネルギーが高いほど動きの大きい素材を選ぶ)。`src/policy/baselines.py` |
 
 ### 観測の中身
@@ -393,7 +394,7 @@ M5-04 で測定結果をもとに選び、この表に結果を書く。
 ├── tests/                        # src/ と同じ分け方
 ├── dataset/                      # 素材 (Git に入れない)
 ├── data/                         # 解析結果・実行ごとの出力 (Git に入れない)
-└── logs/                         # 学習ログ JSONL (Git に入れない)
+└── logs/                         # 学習ログ JSONL と、学習 1 回ごとの記録 train/<run>/ (Git に入れない)
 ```
 
 所有者と共有ルールは [`task_split.md`](task_split.md) §2。

@@ -60,7 +60,14 @@ def test_check_real_end_to_end(tmp_path):
         (data_dir / song_id / "curves.json").write_text(
             json.dumps(synth_curves(sheet, song_id=song_id))
         )
-    model = train(data_dir, catalog_path, 2048, log_every=0, models_dir=tmp_path / "models")
+    model = train(
+        data_dir,
+        catalog_path,
+        2048,
+        log_every=0,
+        models_dir=tmp_path / "models",
+        logs_dir=tmp_path / "train_logs",
+    )
 
     result = check_real(
         model, data_dir, ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], catalog_path, logs_dir=tmp_path / "logs"

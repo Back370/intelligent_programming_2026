@@ -15,7 +15,7 @@
 | 実行の識別子 | `run_id`: `YYYYMMDD-HHMMSS-<4桁の乱数>` (例: `20261214-153012-a1b2`) |
 | 時刻 | 秒 (小数 3 桁)。小節・拍は 0 始まりの整数 |
 | 正規化値 | 0〜1 の相対値 (曲内の 5〜95 パーセンタイルで正規化)。小数 3 桁 |
-| 置き場所 | `data/<song_id>/brief.json`, `curves.json` / `data/<song_id>/<run_id>/` に実行ごとのファイル / ログは `logs/YYYYMMDD.jsonl` |
+| 置き場所 | `data/<song_id>/brief.json`, `curves.json` / `data/<song_id>/<run_id>/` に実行ごとのファイル / ログは `logs/YYYYMMDD.jsonl` / 学習 1 回ごとの記録は `logs/train/<run_id>-<version>/` |
 | Git | `data/` と `logs/` は commit しない |
 
 ### 版の一覧

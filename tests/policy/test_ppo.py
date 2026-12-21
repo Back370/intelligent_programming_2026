@@ -114,7 +114,9 @@ def test_train_saves_checkpoints(trained):
 
 def test_train_writes_rollout_logs(trained):
     _, logs_dir = trained
-    lines = [json.loads(line) for f in logs_dir.iterdir() for line in f.read_text().splitlines()]
+    lines = [
+        json.loads(line) for f in logs_dir.glob("*.jsonl") for line in f.read_text().splitlines()
+    ]
 
     assert lines, "10 エピソードごとに 1 行残るはず"
     for record in lines:
@@ -123,6 +125,26 @@ def test_train_writes_rollout_logs(trained):
         assert record["policy"]["version"] == "ppo-test"
         assert record["score"]["reward"]["source"] == "proxy"
     assert [r["episode"] for r in lines] == list(range(10, 10 * len(lines) + 1, 10))
+
+
+def test_train_records_each_run(trained):
+    path, logs_dir = trained
+    [run_dir] = (logs_dir / "train").iterdir()
+
+    assert run_dir.name.endswith("-ppo-test")
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run["status"] == "done"
+    assert run["config"]["steps"] == 2048 and run["config"]["shaping"] is True
+    assert run["config"]["songs"] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]
+    assert run["final"] == str(path)
+    assert run["steps"] == 2048 and run["episodes"] > 0
+    assert [Path(p).name for p in run["checkpoints"]] == ["1024.zip", "2048.zip"]
+
+    header = (run_dir / "progress.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
+    assert {"rollout/episode_reward_mean", "rollout/episodes", "time/total_timesteps"} <= set(
+        header
+    )
+    assert "報酬 (直近" in (run_dir / "train.log").read_text(encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
