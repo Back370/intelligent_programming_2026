@@ -6,22 +6,30 @@
 映像の特徴だけにする。
 
 見積もり方:
-- 素材: カタログの brightness と、motion / change の順位から戻した動き・変化の大きさ (素材カタログを
-  測ったときの分布の表 FLOW_BY_RANK / CHANGE_BY_RANK)。再生の速さに合わせて増減させる。
-  change のない素材は、動きと明るさから変化を見積もる
-- 素材の中の細かな変化: 素材ごとに決まった乱数で揺らす (本物の映像の、拍と関係ない変化の山の代わり)
+- 素材 (表があるとき): 素材を 1 フレームずつ測った表 (src/eval/clip_profiles.py) を、レンダラと
+  同じ時刻の対応 (素材が変わると頭から、出力 1 フレームに 速さ × 曲の BPM ÷ 素材の BPM 進む、
+  最後まで来たら頭に戻る) で引く。ループの中の明るさや動きの揺れが、本物と同じく小節ごとの
+  映像の強さを揺らす。色は素材全体の色のヒストグラムの平均。split・mirror・pixelate がかかって
+  いる間は、動きと変化に本物の映像との比から決めた倍率 (STAGE_MOTION / STAGE_CHANGE) を掛ける
+- 素材 (表がないとき): カタログの brightness と、motion / change の順位から戻した動き・変化の大きさ
+  (素材カタログを測ったときの分布の表 FLOW_BY_RANK / CHANGE_BY_RANK)。再生の速さに合わせて
+  増減させる。change のない素材は、動きと明るさから変化を見積もる。素材の中の細かな変化は、
+  素材ごとに決まった乱数で揺らす (本物の映像の、拍と関係ない変化の山の代わり)
 - 加工 (src/render/effects.py と同じ式): brightness は明るさ、zoom と rotate は動きと変化、
   strobe は白に近づける、invert は明るさを反転する。split・mirror・pixelate・invert は
   レンダラと同じく拍の頭で段階を決め、段階が切り替わるフレームに変化を足す
   (mono と feedback は見積もらない)
 - 切替: 切替の間は前後の素材の特徴を混ぜる。cut は大きな変化を 1 フレーム足し、crossfade と wipe
   はその変化を切替の間に分けて足す。glitch は帯をずらすので、切替の間ずっと変化を足す
-- 色: 素材のカテゴリと明るさの段階で決まる 32 の箱 (本物は色相 8 × 明るさ 4)
+- 色 (表がないとき): 素材のカテゴリと明るさの段階で決まる 32 の箱 (本物は色相 8 × 明るさ 4)
 - 点滅: 見積もった明るさの変化を visual.py と同じ数え方で数え、レンダラの点滅のガードと同じく
   1 秒 2 回までにする
 
+本物とのずれ (2026-12-21、実曲 4 曲の 138 案): total の差の絶対値の平均は、表なしで 0.074、
+表ありで 0.019。同じ曲の案どうしの順位の一致は 76% → 85%。
+
 使い方:
-    lite = LiteEvaluator(curves, catalog)
+    lite = LiteEvaluator(curves, catalog, load_profiles())   # 表がなければ load_profiles() は None
     score = lite(cue_sheet_or_envelope)   # score.json のルール部分と同じ形
     lite.total(cue_sheet)                 # 点数 (門番を通らなければ 0)
 """
@@ -34,6 +42,7 @@ import numpy as np
 
 from src.eval import rule_eval as R
 from src.eval import visual
+from src.eval.clip_profiles import MAX_JUMP
 from src.render.effects import (
     GUARD_MAX_FLASHES,
     INVERT_AT,
@@ -116,6 +125,20 @@ ROTATE_FLOW = 0.004
 STEP_CHANGE = 0.12
 """split・mirror・pixelate・invert の段階が切り替わるフレームの、フレーム間の差。
 絵の並びが変わるので cut (CUT_CHANGE) に近いが、色や明るさは同じなので少し小さくする。"""
+STAGE_MOTION = {
+    "split": (1.0, 0.71, 0.57, 0.47),
+    "mirror": (1.0, 0.96, 0.89),
+    "pixelate": (1.0, 1.0),
+}
+STAGE_CHANGE = {
+    "split": (1.0, 0.89, 0.87, 0.82),
+    "mirror": (1.0, 0.97, 1.03),
+    "pixelate": (1.0, 0.74),
+}
+"""split (分割数 1〜4)・mirror (段階 0〜2)・pixelate (なし・あり) がかかっている間の、素材の動きと
+変化の倍率。split は絵を縮めて並べるので動きが分割数とともに小さくなり、pixelate は細かな変化を
+消す。実曲 4 曲 × ランダム方策 3 案 (58,356 フレーム) の本物の映像との比を、段階ごとの倍率の積として
+対数で当てはめた (2026-12-21)。"""
 BRIGHT_SPOT = 1.5
 """点滅を数えるときの、明るい側のブロックの明るさ (平均の何倍か)。明るさの加工は掛け算なので、
 明るいブロックほど大きく変わる。"""
@@ -152,6 +175,14 @@ def _jitter(clip_id: str, n: int) -> np.ndarray:
     return np.clip(1 + JITTER * rng.standard_normal(n), 0, None)
 
 
+def _stage_factor(stages: np.ndarray, table: dict[str, tuple[float, ...]]) -> np.ndarray:
+    """フレームごとの段階 (split の分割数・mirror の段階・pixelate の有無) の倍率の積。"""
+    split = np.asarray(table["split"])[np.clip(stages[0], 1, len(table["split"])) - 1]
+    mirror = np.asarray(table["mirror"])[stages[1]]
+    pixel = np.asarray(table["pixelate"])[stages[2]]
+    return split * mirror * pixel
+
+
 def _guard(flashes: np.ndarray) -> np.ndarray:
     """レンダラの点滅のガードと同じく、直前 1 秒に GUARD_MAX_FLASHES 回あれば次の点滅を消す。"""
     out = np.zeros_like(flashes)
@@ -167,8 +198,16 @@ def _guard(flashes: np.ndarray) -> np.ndarray:
 class LiteEvaluator:
     """1 曲ぶんの curves.json と素材カタログを持ち、キューシートを数ミリ秒で採点する。"""
 
-    def __init__(self, curves: dict, catalog: list | dict) -> None:
+    def __init__(
+        self,
+        curves: dict,
+        catalog: list | dict,
+        profiles: dict[str, dict[str, np.ndarray]] | None = None,
+    ) -> None:
+        """profiles は src/eval/clip_profiles.py の表 (load_profiles())。表にある素材は、
+        素材のフレームごとの値で見積もる。None か表にない素材は、カタログの値で見積もる。"""
         self.curves = curves
+        self.profiles = profiles or {}
         self.n = int(curves["n_frames"])
         self.drivers = {
             k: np.asarray(curves[k], dtype=np.float64)
@@ -180,6 +219,45 @@ class LiteEvaluator:
         self.clips = {c["id"]: c for c in clips}
 
     # ── 映像の特徴の見積もり ─────────────────────────────────
+
+    def _clip_features(self, clip: dict, cue: dict, bpm: float, pos: float, n: int):
+        """素材を pos から n フレーム流したときの、フレームごとの明るさ・動き・変化と色の平均。
+        返す最後の値は、流し終えたときの素材の中の位置。"""
+        prof = self.profiles.get(clip["id"])
+        if prof is None:  # カタログの値で見積もる (素材の中の揺れは乱数で代わりにする)
+            step = cue["speed"] * bpm / clip["native_bpm"]
+            box = np.zeros(32, dtype=np.float32)
+            box[_color_box(clip)] = 1
+            flow = _interp_rank(clip["motion"], FLOW_BY_RANK) * step
+            diff = _clip_change(clip) * (step if step <= 1 else step**CHANGE_SPEED_POWER)
+            return (
+                np.full(n, float(clip["brightness"])),
+                np.full(n, flow),
+                diff * _jitter(cue["clip"], n),
+                box,
+                pos + step * n,
+            )
+        # レンダラ (render.ClipLibrary) と同じく、出力 1 フレームごとに step フレーム進み、
+        # 素材の最後まで来たら頭に戻る。進んだフレーム数だけ跳んだ 2 枚の差を表から引く
+        bright = prof["bright"]
+        size = len(bright)
+        step = cue["speed"] * (bpm / clip["native_bpm"]) * float(prof["fps"]) / FPS
+        at = pos + step * np.arange(n)
+        idx = np.floor(at).astype(np.int64)
+        before = np.floor(at - step).astype(np.int64)
+        jump = idx - before
+        if pos == 0.0:
+            jump[0] = 0  # 素材の頭 (直前は別の素材。切替の変化は呼ぶ側で足す)
+        k = np.clip(jump, 1, MAX_JUMP) - 1
+        scale = np.where(jump > MAX_JUMP, jump / MAX_JUMP, 1.0) * (jump > 0)
+        src = before % size
+        return (
+            bright[idx % size].astype(np.float64),
+            prof["motion"][k, src] * scale,
+            prof["change"][k, src] * scale,
+            prof["hist"],
+            pos + step * n,
+        )
 
     def _driver(self, e: dict, cue: dict, lo: int, hi: int) -> np.ndarray:
         """区間 [lo, hi) の driver の値。段階で変わる加工は、レンダラと同じく直前の拍の頭
@@ -240,7 +318,7 @@ class LiteEvaluator:
         ).astype(np.int64)
         steps = np.zeros(n)
         steps[1:] = (np.diff(stage, axis=1) != 0).any(axis=0)
-        return gain, zoom, turn, steps, inverted, strobes
+        return gain, zoom, turn, steps, inverted, strobes, stage[:3]
 
     def features(self, sheet: dict) -> R.VideoFeatures:
         """キューシートから、映像の特徴 (rule_eval.VideoFeatures) を見積もる。"""
@@ -256,33 +334,35 @@ class LiteEvaluator:
         turn = np.zeros(n)
         steps = np.zeros(n)
         inverted = np.zeros(n, dtype=bool)
+        stages = np.zeros((3, n), dtype=np.int64)  # split の分割数・mirror の段階・pixelate の有無
+        stages[0] = 1
+        measured = np.zeros(n, dtype=bool)  # 表 (clip_profiles) から引いた素材のフレーム
         strobes: list[tuple[int, float]] = []
-        prev = None  # (明るさ, 動き, 変化, 色の箱)
+        prev = None  # 前の素材の (明るさ, 動き, 変化, 色) の平均
+        pos = 0.0  # 素材の中の位置 (レンダラと同じく、素材が変わると頭から)
         for seg in segments(sheet, timing):
             lo, hi = seg.start, seg.end
             if hi <= lo:
                 continue
             cue = seg.cue
             clip = self.clips[cue["clip"]]
-            step = cue["speed"] * g["bpm"] / clip["native_bpm"]
-            cur = (
-                clip["brightness"],
-                _interp_rank(clip["motion"], FLOW_BY_RANK) * step,
-                _clip_change(clip) * (step if step <= 1 else step**CHANGE_SPEED_POWER),
-                _color_box(clip),
-            )
-            base_b[lo:hi] = cur[0]
-            motion[lo:hi] = cur[1]
-            change[lo:hi] = cur[2] * _jitter(cue["clip"], hi - lo)
-            hist[lo:hi, cur[3]] = 1
+            if seg.changes_clip:
+                pos = 0.0
+            seg_b, seg_m, seg_c, seg_h, pos = self._clip_features(clip, cue, g["bpm"], pos, hi - lo)
+            cur = (float(seg_b.mean()), float(seg_m.mean()), float(seg_c.mean()), seg_h)
+            measured[lo:hi] = clip["id"] in self.profiles
+            base_b[lo:hi] = seg_b
+            motion[lo:hi] = seg_m
+            change[lo:hi] = seg_c
+            hist[lo:hi] = seg_h
             if seg.changes_clip and prev is not None:
                 t = seg.transition_frames
                 if t > 0:  # 前の素材と混ぜる
                     p = (np.arange(t) + 1) / (t + 1)
-                    base_b[lo : lo + t] = (1 - p) * prev[0] + p * cur[0]
-                    motion[lo : lo + t] = (1 - p) * prev[1] + p * cur[1]
-                    hist[lo : lo + t] *= p[:, None].astype(np.float32)
-                    hist[lo : lo + t, prev[3]] += (1 - p).astype(np.float32)
+                    base_b[lo : lo + t] = (1 - p) * prev[0] + p * seg_b[:t]
+                    motion[lo : lo + t] = (1 - p) * prev[1] + p * seg_m[:t]
+                    q = p[:, None].astype(np.float32)
+                    hist[lo : lo + t] = q * seg_h + (1 - q) * prev[3]
                     change[lo : lo + t] += (1 - p) * prev[2] + p * cur[2] - cur[2]
                     if cue["transition"]["type"] == "glitch":
                         change[lo : lo + t] += GLITCH_CHANGE
@@ -291,13 +371,20 @@ class LiteEvaluator:
                 else:
                     change[lo] = max(change[lo], CUT_CHANGE)
             prev = cur
-            eg, ez, et, est, ei, es = self._effects(cue, lo, hi)
+            eg, ez, et, est, ei, es, stg = self._effects(cue, lo, hi)
+            stages[:, lo:hi] = stg
             gain[lo:hi] = eg
             zoom[lo:hi] = ez
             turn[lo:hi] = et
             steps[lo:hi] = est
             inverted[lo:hi] = ei
             strobes += es
+
+        # split・mirror・pixelate がかかっている間は、絵が縮んだり半分が写しになったりして、
+        # 素材の動きと変化が小さく見える。表から引いた素材だけに掛ける (カタログの値からの
+        # 見積もりは、加工を含む本物の映像に合わせて表 FLOW_BY_RANK などを決めてあるため)
+        motion = motion * np.where(measured, _stage_factor(stages, STAGE_MOTION), 1.0)
+        change = change * np.where(measured, _stage_factor(stages, STAGE_CHANGE), 1.0)
 
         # strobe: 立ち上がりで白に近づけ、1 フレームごとに STROBE_DECAY 倍にする (最小の間隔あり)
         white = np.zeros(n)

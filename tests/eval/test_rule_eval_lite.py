@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 from src.eval import sample_videos as S
-from src.eval.rule_eval_lite import FPS, LiteEvaluator
+from src.eval.clip_profiles import MAX_JUMP
+from src.eval.rule_eval_lite import FPS, STAGE_MOTION, LiteEvaluator
 from src.extract.check import schema_errors
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -182,3 +183,59 @@ def test_agreement_stats():
     assert out["total"]["mean_diff"] == pytest.approx(0.053, abs=1e-3)
     assert out["sync"]["pearson"] is None  # どちらも一定なら相関は出さない
     assert out["pass_agree"] == pytest.approx(2 / 3, abs=1e-3)
+
+
+def ramp_profile(n=60, step_fps=None):
+    """明るさが 0 から少しずつ上がる素材の表 (clip_profiles と同じ形)。"""
+    return {
+        "bright": (np.arange(n) / n).astype(np.float32),
+        "motion": np.tile(0.001 * np.arange(1, MAX_JUMP + 1)[:, None], (1, n)).astype(np.float32),
+        "change": np.tile(0.01 * np.arange(1, MAX_JUMP + 1)[:, None], (1, n)).astype(np.float32),
+        "hist": np.eye(32, dtype=np.float32)[5],
+        "fps": np.float32(step_fps),
+    }
+
+
+def test_profiled_clip_follows_frames_like_the_renderer(envelope, catalog):
+    """表のある素材は、レンダラと同じく頭から 1 フレームずつ進み、最後まで来たら頭に戻る。"""
+    sheet = envelope["cue_sheet"]
+    clip = catalog["clips"][0]
+    bpm = sheet["global"]["bpm"]
+    # 等速で出力 1 フレームに素材 1 フレーム進むように fps を決める (切り捨てで 0.999… に
+    # ならないよう、わずかに速くする。レンダラも int(pos) で切り捨てる)
+    prof = ramp_profile(step_fps=FPS * clip["native_bpm"] / bpm * 1.0001)
+    curves = S.synth_curves(sheet, envelope["song_id"])
+    lite = LiteEvaluator(curves, catalog, {clip["id"]: prof})
+
+    f = lite.features(one_clip_sheet(sheet, clip["id"], speed=1))
+
+    t = np.arange(150)
+    assert np.allclose(f.bright[:150], (t % 60) / 60, atol=1e-6)
+    assert f.motion[0] == 0  # 素材の頭
+    assert np.allclose(f.motion[1:150], 0.001)
+    assert np.allclose(f.hist[:150, 5], 1)
+
+
+def test_profiled_clip_holds_frames_when_slow(envelope, catalog):
+    """半分の速さでは同じ絵が 2 フレーム続くので、動きは 1 フレームおきに 0 になる。"""
+    sheet = envelope["cue_sheet"]
+    clip = catalog["clips"][0]
+    prof = ramp_profile(step_fps=FPS * clip["native_bpm"] / sheet["global"]["bpm"] * 1.0001)
+    lite = LiteEvaluator(S.synth_curves(sheet, envelope["song_id"]), catalog, {clip["id"]: prof})
+
+    f = lite.features(one_clip_sheet(sheet, clip["id"], speed=0.5))
+
+    assert np.allclose(f.motion[1:21], [0, 0.001] * 10)
+
+
+def test_split_shrinks_motion_of_profiled_clip(envelope, catalog):
+    sheet = envelope["cue_sheet"]
+    clip = catalog["clips"][0]
+    prof = ramp_profile(step_fps=FPS * clip["native_bpm"] / sheet["global"]["bpm"] * 1.0001)
+    lite = LiteEvaluator(S.synth_curves(sheet, envelope["song_id"]), catalog, {clip["id"]: prof})
+    split = [{"type": "split", "driver": "const", "amount": 1.0}]  # 4 分割
+
+    plain = lite.features(one_clip_sheet(sheet, clip["id"]))
+    tiled = lite.features(one_clip_sheet(sheet, clip["id"], preset_effects=split))
+
+    assert np.allclose(tiled.motion[1:100], STAGE_MOTION["split"][3] * plain.motion[1:100])
