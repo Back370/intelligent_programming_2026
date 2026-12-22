@@ -29,7 +29,7 @@
 
 | ID | 機能 | 種別 | 入力 | 出力 | 重要な条件 |
 |---|---|---|---|---|---|
-| POL-01 | 強化学習の環境 | 学習 | brief.json / clip_catalog.json | 観測・報酬 | 1 エピソード = 1 曲、1 ステップ = 4 小節。🛡 行動マスクで制約違反を選べない |
+| POL-01 | 強化学習の環境 | 学習 | brief.json / curves.json / clip_catalog.json | 観測・報酬 | 1 エピソード = 1 曲、1 ステップ = 4 小節。🛡 行動マスクで制約違反を選べない |
 | POL-02 | 基準の方策 (ランダム / ルールベース) | 両方 | brief.json / clip_catalog.json | cue.json (`planner`: `random` / `rule`) | 比較実験の基準。`concept` / `intent` は定型文で埋める |
 | POL-03 | MaskablePPO による学習 | 学習 | 環境 / 報酬 | 学習済み方策 / cue.json (`planner`: `rl`) | まず 200k ステップ。2,000 エピソードごとに本物の評価と照合 |
 

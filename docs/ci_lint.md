@@ -17,7 +17,7 @@
 
 | 用途 | ツール | 理由 |
 |---|---|---|
-| Python | 3.10 または 3.11 | **未定**。allin1 と sb3-contrib が動く版に合わせる |
+| Python | 3.10 または 3.11 | **未定**。sb3-contrib が動く版に合わせる |
 | Lint + Format | ruff (`ruff check` / `ruff format`) | 1 つで Lint と整形ができ、速い |
 | テスト | pytest | マーカーで重いテストを分けられる (`testing.md` §7) |
 | スキーマ検証 | jsonschema | `schemas/` の JSON Schema で出力を検証する |
@@ -58,10 +58,10 @@ addopts = "-m 'not slow and not llm and not device'"
 
 | ファイル | 中身 | 使う場所 |
 |---|---|---|
-| `requirements.txt` | 全部 (librosa、allin1、gymnasium、sb3-contrib、LLM の呼び出しなど) | ローカル |
+| `requirements.txt` | 全部 (librosa、gymnasium、sb3-contrib、LLM の呼び出しなど) | ローカル |
 | `requirements-ci.txt` | ruff、pytest、jsonschema と、軽いテストに必要なものだけ | CI |
 
-> allin1 や PyTorch のような重いライブラリを CI に入れると時間がかかるため、CI では import しないテストだけを動かす。
+> PyTorch のような重いライブラリを CI に入れると時間がかかるため、CI では import しないテストだけを動かす。
 
 ---
 

@@ -7,13 +7,16 @@ src/reward/combine.py と同じ式で報酬にする (`reward.source = "proxy"`)
 LLM 評価の代わりになる報酬モデル (RWD-02) はまだないので、今は α = 1 (ルール評価のみ。
 比較実験の「強化学習 (ルールのみ)」) だけを扱う。
 
-ステップごとの報酬 (フレーズごとの同期と点滅の部分点) は使わず、エピソードの終わりにまとめて
-報酬を出す。1 曲は 15 ステップ前後と短く、軽量版は曲全体で採点するため。
+報酬はエピソードの終わりにまとめて出す (軽量版は曲全体で採点するため)。それだけでは、
+どのステップの判断が良かったかが方策に伝わりにくいので、書きかけのキューシートを
+書いたところまでの曲で採点した点数を、報酬の整形のポテンシャルとして環境に渡す (`potential`)。
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+
+import numpy as np
 
 from src.eval.rule_eval_lite import LiteEvaluator
 from src.reward.combine import combine
@@ -40,7 +43,9 @@ class ProxyReward:
             )
         self.alpha = alpha
         curves_list = [curves] if isinstance(curves, dict) else list(curves)
+        self._catalog = catalog
         self._lite = {c["song_id"]: LiteEvaluator(c, catalog) for c in curves_list}
+        self._arrays = {c["song_id"]: _frame_arrays(c) for c in curves_list}
 
     @property
     def song_ids(self) -> list[str]:
@@ -65,3 +70,35 @@ class ProxyReward:
         """環境の episode_reward_fn。できあがったキューシートの報酬を返す。"""
         envelope = {"song_id": brief["song_id"], "run_id": PLACEHOLDER_RUN_ID, "cue_sheet": sheet}
         return self.score(envelope)["reward"]["value"]
+
+    def potential(self, sheet: dict, brief: dict) -> float:
+        """環境の potential_fn。書きかけのキューシートを、書いたところまでの曲で採点した報酬。
+
+        sheet の global.n_bars は書いた小節数 (環境が合わせてある)。curves.json をその小節の
+        終わりのフレームで切り、同じ式で採点する。
+        """
+        song_id = brief["song_id"]
+        if song_id not in self._lite:
+            raise KeyError(f"curves.json を渡していない曲: {song_id}")
+        curves = self._lite[song_id].curves
+        end = _bar_frame(curves, sheet["global"]["bar_sec"], sheet["global"]["n_bars"])
+        prefix = {**curves, **{k: a[:end] for k, a in self._arrays[song_id].items()}}
+        prefix["n_frames"] = end
+        score = LiteEvaluator(prefix, self._catalog)(
+            {"song_id": song_id, "run_id": PLACEHOLDER_RUN_ID, "cue_sheet": sheet}
+        )
+        return combine(score["total"], None, self.alpha, hard_ok=score["hard_ok"])
+
+
+def _frame_arrays(curves: dict) -> dict[str, np.ndarray]:
+    """curves.json のうち、フレームごとの配列 (長さ n_frames のもの)。"""
+    n = int(curves["n_frames"])
+    return {k: np.asarray(v) for k, v in curves.items() if isinstance(v, list) and len(v) == n}
+
+
+def _bar_frame(curves: dict, bar_sec: float, bar: int) -> int:
+    """小節 bar が始まるフレーム (レンダラの Timing.bar_frame と同じ)。"""
+    n = int(curves["n_frames"])
+    if bar == 0:
+        return 0
+    return min(n, int(round((curves["bar_offset_sec"] + bar * bar_sec) * curves.get("fps", 30))))

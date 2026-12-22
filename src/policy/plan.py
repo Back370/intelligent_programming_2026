@@ -4,10 +4,13 @@ src/pipeline.py の plan() から呼ぶ。書き出す前に validate_cue.py で
 通らなければ書かずに止める (docs/testing.md §0 の 1)。
 
 planner=rl は学習した方策 (models/<version>/<checkpoint>.zip、src/policy/ppo.py) を --model で渡す。
+方策の観測に curves.json も使うので、planner=rl では brief.json と同じフォルダの curves.json
+(または --curves) が要る。
 
 使い方:
     python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ \\
-        [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>]
+        [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>] \\
+        [--curves data/<song_id>/curves.json] [--trace data/<song_id>/<run_id>/trace/]
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import argparse
 import json
 from pathlib import Path
 
+from src import trace
 from src.policy.baselines import Policy, RandomPolicy, rule_policy, run_episode
 from src.policy.env import CueSheetEnv
 from src.policy.validate_cue import validate_cue_document
@@ -56,10 +60,39 @@ def make_cue_document(
     run_id: str,
     seed: int | None = None,
     model_path: Path | None = None,
+    curves: dict | None = None,
 ) -> dict:
-    """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。"""
+    """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。
+
+    curves (curves.json の中身) は方策の観測に使う。planner=rl では必ず渡す
+    (学習したときと同じ観測にするため)。
+    """
+    if planner == "rl" and curves is None:
+        raise ValueError("planner=rl には curves.json が要る (学習したときと同じ観測にするため)")
     policy, info = _policy(planner, seed, model_path)
-    sheet = run_episode(CueSheetEnv(brief, catalog), policy, seed=seed)
+    trace.record(
+        "start",
+        song_id=brief["song_id"],
+        run_id=run_id,
+        planner=planner,
+        policy=info,
+        seed=seed,
+        model=model_path,
+        catalog_version=catalog_version(catalog),
+        has_curves=curves is not None,
+        n_sections=len(brief["sections"]),
+        n_bars=brief["n_bars"],
+    )
+    sheet = run_episode(CueSheetEnv(brief, catalog, curves=curves), policy, seed=seed)
+    if trace.active():
+        cues = [c for sec in sheet["sections"] for c in sec["cues"]]
+        trace.record(
+            "done",
+            n_cues=len(cues),
+            n_switches=sum(c["transition"]["type"] != "none" for c in cues),
+            clips=sorted({c["clip"] for c in cues}),
+            presets=sorted({c["effect_preset"] for c in cues}),
+        )
     doc = {
         "schema_version": "cue-envelope-2",
         "song_id": brief["song_id"],
@@ -70,6 +103,7 @@ def make_cue_document(
         "cue_sheet": sheet,
     }
     errors = validate_cue_document(doc, brief=brief, catalog=catalog)
+    trace.record("check", errors=errors)
     if errors:
         raise ValueError("書いたキューシートが検査を通らない:\n" + "\n".join(errors))
     return doc
@@ -82,17 +116,31 @@ def write_cue(
     planner: str,
     seed: int | None = None,
     model_path: Path | None = None,
+    curves_path: Path | None = None,
 ) -> Path:
-    """run_dir/cue.json を書き、そのパスを返す。run_id は run_dir の名前。"""
+    """run_dir/cue.json を書き、そのパスを返す。run_id は run_dir の名前。
+
+    curves_path を省略すると、brief.json と同じフォルダの curves.json を (あれば) 使う。
+    """
     brief = json.loads(brief_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    curves_path = curves_path or brief_path.parent / "curves.json"
+    curves = json.loads(curves_path.read_text(encoding="utf-8")) if curves_path.is_file() else None
     doc = make_cue_document(
-        brief, catalog, planner, run_id=run_dir.name, seed=seed, model_path=model_path
+        brief,
+        catalog,
+        planner,
+        run_id=run_dir.name,
+        seed=seed,
+        model_path=model_path,
+        curves=curves,
     )
 
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "cue.json"
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    trace.record("written", cue=path, curves=curves_path if curves is not None else None)
+    trace.output("cue", path)
     return path
 
 
@@ -104,10 +152,23 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--planner", choices=("random", "rule", "rl"), default="rule")
     parser.add_argument("--seed", type=int, default=None, help="random のときの乱数の種")
     parser.add_argument("--model", type=Path, default=None, help="rl のときの学習した方策")
-    args = parser.parse_args(argv)
-    path = write_cue(
-        args.brief, args.catalog, args.run_dir, args.planner, seed=args.seed, model_path=args.model
+    parser.add_argument(
+        "--curves", type=Path, default=None, help="curves.json (省略すると brief.json の隣)"
     )
+    parser.add_argument(
+        "--trace", type=Path, default=None, help="実行の記録 (src/trace.py) を残すフォルダ"
+    )
+    args = parser.parse_args(argv)
+    with trace.recording(args.trace, meta=vars(args)), trace.stage("plan"):
+        path = write_cue(
+            args.brief,
+            args.catalog,
+            args.run_dir,
+            args.planner,
+            seed=args.seed,
+            model_path=args.model,
+            curves_path=args.curves,
+        )
     print(path)
 
 

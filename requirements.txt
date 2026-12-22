@@ -4,7 +4,6 @@
 
 # ① 抽出 (B)
 librosa
-allin1
 
 # ② 方策 (A)
 sb3-contrib

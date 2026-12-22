@@ -15,6 +15,7 @@ from src.policy.ppo import (  # noqa: E402
     PPOPolicy,
     checkpoint_name,
     load_songs,
+    make_env,
     policy_info,
 )
 from src.policy.train_ppo import train  # noqa: E402
@@ -78,6 +79,16 @@ def test_load_songs_by_id(data_dir):
         load_songs(data_dir, ["cccccccccccc"])
 
 
+def test_make_env_shapes_reward_unless_turned_off(data_dir, catalog):
+    briefs, curves = load_songs(data_dir)
+
+    shaped = make_env(briefs, curves, catalog)
+    plain = make_env(briefs, curves, catalog, shaping=False)
+
+    assert shaped.potential_fn is not None and shaped.gamma == 0.99
+    assert plain.potential_fn is None
+
+
 @pytest.fixture(scope="module")
 def trained(tmp_path_factory, data_dir) -> tuple[Path, Path]:
     """1 回だけ方策を更新する短い学習 (2048 ステップ)。(学習した方策, ログの置き場所) を返す。"""
@@ -103,7 +114,9 @@ def test_train_saves_checkpoints(trained):
 
 def test_train_writes_rollout_logs(trained):
     _, logs_dir = trained
-    lines = [json.loads(line) for f in logs_dir.iterdir() for line in f.read_text().splitlines()]
+    lines = [
+        json.loads(line) for f in logs_dir.glob("*.jsonl") for line in f.read_text().splitlines()
+    ]
 
     assert lines, "10 エピソードごとに 1 行残るはず"
     for record in lines:
@@ -114,21 +127,54 @@ def test_train_writes_rollout_logs(trained):
     assert [r["episode"] for r in lines] == list(range(10, 10 * len(lines) + 1, 10))
 
 
-def test_trained_policy_writes_valid_cue(trained, brief, catalog):
-    path, _ = trained
-    doc = make_cue_document(brief, catalog, "rl", RUN_ID, model_path=path)
+def test_train_records_each_run(trained):
+    path, logs_dir = trained
+    [run_dir] = (logs_dir / "train").iterdir()
 
-    assert validate_cue_document(doc, brief=brief, catalog=catalog) == []
+    assert run_dir.name.endswith("-ppo-test")
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run["status"] == "done"
+    assert run["config"]["steps"] == 2048 and run["config"]["shaping"] is True
+    assert run["config"]["songs"] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]
+    assert run["final"] == str(path)
+    assert run["steps"] == 2048 and run["episodes"] > 0
+    assert [Path(p).name for p in run["checkpoints"]] == ["1024.zip", "2048.zip"]
+
+    header = (run_dir / "progress.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
+    assert {"rollout/episode_reward_mean", "rollout/episodes", "time/total_timesteps"} <= set(
+        header
+    )
+    assert "報酬 (直近" in (run_dir / "train.log").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def curves(data_dir) -> dict:
+    """examples/brief_example.json の曲 (song_id を変えたもの) の curves.json。"""
+    return json.loads((data_dir / "aaaaaaaaaaaa" / "curves.json").read_text(encoding="utf-8"))
+
+
+def test_trained_policy_writes_valid_cue(trained, brief, catalog, curves):
+    path, _ = trained
+    song = {**brief, "song_id": curves["song_id"]}
+    doc = make_cue_document(song, catalog, "rl", RUN_ID, model_path=path, curves=curves)
+
+    assert validate_cue_document(doc, brief=song, catalog=catalog) == []
     assert doc["policy"] == {"algo": "MaskablePPO", "version": "ppo-test", "checkpoint": "2048"}
     # 確率が最も高い行動を選ぶので、同じ曲なら毎回同じキューシートになる
-    again = make_cue_document(brief, catalog, "rl", RUN_ID, model_path=path)
+    again = make_cue_document(song, catalog, "rl", RUN_ID, model_path=path, curves=curves)
     assert again["cue_sheet"] == doc["cue_sheet"]
 
 
-def test_policy_never_picks_masked_action(trained, brief, catalog):
+def test_rl_needs_curves(trained, brief, catalog):
+    # 学習したときと同じ観測にするため、curves.json なしでは書かない
+    with pytest.raises(ValueError, match="curves.json"):
+        make_cue_document(brief, catalog, "rl", RUN_ID, model_path=trained[0])
+
+
+def test_policy_never_picks_masked_action(trained, brief, catalog, curves):
     # 学習した方策でも、マスクされた行動を選ぶと環境が止める
     policy = PPOPolicy(trained[0])
-    env = CueSheetEnv(brief, catalog)
+    env = CueSheetEnv({**brief, "song_id": curves["song_id"]}, catalog, curves=curves)
     env.reset(seed=0, options={"brief_index": 0})
     terminated = False
     while not terminated:

@@ -11,11 +11,12 @@ docs/data_model.md §1・§2。librosa だけで次の順に求める。
 4. 区間: 小節ごとの特徴の自己類似行列から変わり目を探し (Foote の novelty)、
    区間のエネルギーと前後の並びから intro / build / drop / break / verse / outro を付ける
 
-allin1 (曲の構成の推定) は macOS で入れにくいため、まだ使っていない。
+allin1 (曲の構成の推定) は macOS で入れにくいため使わない。
 
 使い方:
     python -m src.extract.extract_params song.wav [--data-dir data]
     → data/<song_id>/brief.json と curves.json を書く
+    --trace <フォルダ> で、途中の値と判断の理由を残す (src/trace.py)
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src import trace
 from src.extract.check import brief_errors, curves_errors, song_errors
 
 ANALYZER = {"method": "librosa", "version": "extract_params-1.0"}
@@ -135,23 +137,29 @@ def label_sections(energies: list[float], trends: list[str]) -> list[str]:
     def is_drop(e: float) -> bool:
         return e >= DROP_ENERGY and e >= top - DROP_MARGIN
 
-    labels = []
+    labels, reasons = [], []
     for i, (e, t) in enumerate(zip(energies, trends, strict=True)):
         nxt = energies[i + 1] if i + 1 < n else None
         if i == 0 and e < INTRO_OUTRO_ENERGY:
-            labels.append("intro")
+            label, why = "intro", f"最初の区間で energy < {INTRO_OUTRO_ENERGY}"
         elif i == n - 1 and n > 1 and e < INTRO_OUTRO_ENERGY:
-            labels.append("outro")
+            label, why = "outro", f"最後の区間で energy < {INTRO_OUTRO_ENERGY}"
         elif t == "rising" and nxt is not None and nxt > e:
-            labels.append("build")
+            label, why = "build", "上がっていき、次の区間のほうが energy が高い"
         elif is_drop(e):
-            labels.append("drop")
+            label, why = (
+                "drop",
+                f"energy ≥ {DROP_ENERGY} で、曲の最大 {top:.3f} から {DROP_MARGIN} 以内",
+            )
         elif nxt is not None and is_drop(nxt) and e >= BREAK_ENERGY:
-            labels.append("build")
+            label, why = "build", f"次の区間が drop で、energy ≥ {BREAK_ENERGY}"
         elif e < BREAK_ENERGY:
-            labels.append("break")
+            label, why = "break", f"energy < {BREAK_ENERGY}"
         else:
-            labels.append("verse")
+            label, why = "verse", "どの規則にも当てはまらない"
+        labels.append(label)
+        reasons.append(why)
+    trace.note(label_reasons=reasons)
     return labels
 
 
@@ -168,12 +176,27 @@ def pick_boundaries(novelty: np.ndarray, phrase_phase: int, min_len: int) -> lis
     score = novelty * weight
     threshold = score[1:].mean() + 0.5 * score[1:].std()
     picked: list[int] = []
+    decisions = []
     for b in np.argsort(-score):
         b = int(b)
-        if score[b] <= threshold or b < min_len or n - b < min_len:
+        if score[b] <= threshold:
+            continue
+        if b < min_len or n - b < min_len:
+            decisions.append({"bar": b, "score": score[b], "result": "曲の端に近すぎる"})
             continue
         if all(abs(b - p) >= min_len for p in picked):
             picked.append(b)
+            decisions.append({"bar": b, "score": score[b], "result": "選んだ"})
+        else:
+            decisions.append({"bar": b, "score": score[b], "result": "選んだ変わり目に近すぎる"})
+    trace.record(
+        "boundaries",
+        phrase_phase=phrase_phase,
+        min_len=min_len,
+        threshold=threshold,
+        over_threshold=decisions,
+        picked=sorted(picked),
+    )
     return sorted(picked)
 
 
@@ -228,10 +251,12 @@ def estimate_grid(y: np.ndarray, sr: int = SR) -> BeatGrid:
     tempo = float(
         np.atleast_1d(librosa.feature.tempo(onset_envelope=all_env, sr=sr, hop_length=BEAT_HOP))[0]
     )
+    librosa_tempo = tempo
     while tempo < 90:
         tempo *= 2
     while tempo > 180:
         tempo /= 2
+    trace.record("tempo", librosa_bpm=librosa_tempo, folded_bpm=tempo, range=[90, 180])
 
     duration = len(y) / sr
     best = (-1.0, tempo, 0.0)
@@ -244,7 +269,15 @@ def estimate_grid(y: np.ndarray, sr: int = SR) -> BeatGrid:
         k = int(np.argmax(score))
         if score[k] > best[0]:
             best = (float(score[k]), float(bpm), float(phases[k]))
-    _, bpm, phase = best
+    best_score, bpm, phase = best
+    trace.record(
+        "grid",
+        search_bpm=[tempo * 0.97, tempo * 1.03, 0.02],
+        bpm=bpm,
+        first_beat_sec=phase,
+        score=best_score,
+        note="低音の立ち上がり + 0.5 × 全体の立ち上がりが、等間隔の拍に最もよく乗る BPM と位相",
+    )
 
     beat = 60.0 / bpm
     beats = np.arange(phase, duration, beat)
@@ -273,12 +306,24 @@ def estimate_grid(y: np.ndarray, sr: int = SR) -> BeatGrid:
             ]
         )
         step_score[p] = float(np.sum(np.diff(bar_rms) ** 2))
-    if np.ptp(snare_score) > 0.1 * (np.abs(per_phase).mean() + 1e-9):
+    snare_clear = bool(np.ptp(snare_score) > 0.1 * (np.abs(per_phase).mean() + 1e-9))
+    if snare_clear:
         first = int(np.argmax(snare_score))
         candidates = [first, (first + 2) % 4]
     else:
         candidates = [0, 1, 2, 3]
     downbeat = max(candidates, key=lambda p: step_score[p])
+    trace.record(
+        "downbeat",
+        snare_per_phase=per_phase,
+        snare_score=snare_score,
+        snare_clear=snare_clear,
+        candidates=candidates,
+        step_score=step_score,
+        downbeat_index=downbeat,
+        note="スネアが 2・4 拍目に乗る位相で 2 通りに絞り (snare_clear のとき)、"
+        "小節ごとの音量の段差 (step_score) が大きい方を小節の頭にする",
+    )
     return BeatGrid(bpm=round(bpm, 2), first_beat_sec=phase, downbeat_index=downbeat)
 
 
@@ -363,10 +408,22 @@ def make_sections(
     bounds = [0, *pick_boundaries(nov, phrase_phase, min_len), n_bars]
 
     density = normalize(feats["onset"])
+    if trace.active():
+        for b in range(n_bars):
+            trace.record(
+                "bar",
+                bar=b,
+                start_sec=offset + b * bar_sec if b > 0 else 0.0,
+                energy=energy_bar[b],
+                novelty=nov[b],
+                density=density[b],
+                **{k: feats[k][b] for k in feats},
+            )
     spans = list(zip(bounds[:-1], bounds[1:], strict=True))
     energies = [float(energy_bar[a:b].mean()) for a, b in spans]
     trends = [trend_of(energy_bar[a:b]) for a, b in spans]
     labels = label_sections(energies, trends)
+    reasons = trace.take_notes().get("label_reasons", [None] * len(labels))
     sections = []
     for i, ((a, b), label) in enumerate(zip(spans, labels, strict=True)):
         sections.append(
@@ -384,6 +441,7 @@ def make_sections(
                 "density": round(float(density[a:b].mean()), 3),
             }
         )
+        trace.record("section", **sections[-1], label_reason=reasons[i])
     return sections
 
 
@@ -396,8 +454,28 @@ def analyze(y: np.ndarray, song_id: str, sr: int = SR) -> tuple[dict, dict]:
     bar_sec = round(grid.bar_sec, 3)
     offset = bar_offset(grid.first_downbeat_sec, grid.bar_sec)
     n_bars = math.ceil(round((duration - offset) / grid.bar_sec, 6))
+    trace.record(
+        "bars_layout",
+        bpm=grid.bpm,
+        bar_sec=grid.bar_sec,
+        first_downbeat_sec=grid.first_downbeat_sec,
+        bar_offset_sec=offset,
+        n_bars=n_bars,
+        duration_sec=duration,
+    )
 
     raw = frame_curves(y, grid, sr)
+    if trace.active():
+        ranges = {}
+        for key in ("kick", "snare", "hihat", "low", "mid", "high", "rms", "centroid", "onset"):
+            lo, hi = np.percentile(raw[key], [5, 95])
+            ranges[key] = {"p5": lo, "p95": hi, "min": raw[key].min(), "max": raw[key].max()}
+        trace.record(
+            "normalize",
+            ranges=ranges,
+            note="curves.json の値は (生の値 − p5) / (p95 − p5) を 0〜1 に切ったもの。"
+            "low/mid/high/rms は dB、centroid は Hz",
+        )
     feats = bar_features(raw, offset, grid.bar_sec, n_bars)
     brief = {
         "schema_version": "brief-1",
@@ -444,8 +522,19 @@ def extract(audio_path: Path, song_dir: Path | None = None, data_dir: Path = Pat
 
     song_id = song_id_of(audio_path)
     y, _ = librosa.load(audio_path, sr=SR, mono=True)
+    trace.record(
+        "load",
+        audio=audio_path,
+        song_id=song_id,
+        sr=SR,
+        n_samples=len(y),
+        duration_sec=len(y) / SR,
+        peak=float(np.abs(y).max()) if len(y) else 0.0,
+        analyzer=ANALYZER,
+    )
     brief, curves = analyze(y, song_id)
     errors = brief_errors(brief) + curves_errors(curves) + song_errors(brief, curves)
+    trace.record("check", errors=errors)
     if errors:
         raise ValueError(f"{audio_path} の解析結果が検査を通らない:\n" + "\n".join(errors))
 
@@ -454,6 +543,9 @@ def extract(audio_path: Path, song_dir: Path | None = None, data_dir: Path = Pat
     brief_path, curves_path = song_dir / "brief.json", song_dir / "curves.json"
     brief_path.write_text(json.dumps(brief, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     curves_path.write_text(dump_curves(curves), encoding="utf-8")
+    trace.record("written", brief=brief_path, curves=curves_path)
+    trace.output("brief", brief_path)
+    trace.output("curves", curves_path)
     return brief_path, curves_path
 
 
@@ -463,8 +555,13 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("audio", type=Path)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument(
+        "--trace", type=Path, default=None, help="実行の記録 (src/trace.py) を残すフォルダ"
+    )
     args = parser.parse_args(argv)
-    for path in extract(args.audio, data_dir=args.data_dir):
+    with trace.recording(args.trace, meta=vars(args)), trace.stage("extract"):
+        paths = extract(args.audio, data_dir=args.data_dir)
+    for path in paths:
         print(path)
 
 

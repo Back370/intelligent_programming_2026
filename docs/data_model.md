@@ -15,7 +15,7 @@
 | 実行の識別子 | `run_id`: `YYYYMMDD-HHMMSS-<4桁の乱数>` (例: `20261214-153012-a1b2`) |
 | 時刻 | 秒 (小数 3 桁)。小節・拍は 0 始まりの整数 |
 | 正規化値 | 0〜1 の相対値 (曲内の 5〜95 パーセンタイルで正規化)。小数 3 桁 |
-| 置き場所 | `data/<song_id>/brief.json`, `curves.json` / `data/<song_id>/<run_id>/` に実行ごとのファイル / ログは `logs/YYYYMMDD.jsonl` |
+| 置き場所 | `data/<song_id>/brief.json`, `curves.json` / `data/<song_id>/<run_id>/` に実行ごとのファイル / ログは `logs/YYYYMMDD.jsonl` / 学習 1 回ごとの記録は `logs/train/<run_id>-<version>/` / 実行の記録は `data/<song_id>/<run_id>/trace/` (§5.2) |
 | Git | `data/` と `logs/` は commit しない |
 
 ### 版の一覧
@@ -23,7 +23,7 @@
 | 版 | ファイル | 書く人 | 読む人 | Notion からの変更 |
 |---|---|---|---|---|
 | `brief-1` | brief.json | 🅱 ① | 🅰 ②・④' | なし |
-| `curves-1` | curves.json | 🅱 ① | 🅱 ③・④ | **版を付けた** (Notion では版なし) |
+| `curves-1` | curves.json | 🅱 ① | 🅰 ②・報酬 / 🅱 ③・④ | **版を付けた** (Notion では版なし) |
 | `cue-envelope-2` | cue.json (実行計画書) | 🅰 ② | 🅱 ③・④ | なし |
 | `score-2` | score.json (採点結果) | 🅱 ④ + 🅰 ④'・報酬 | 🅰 報酬・ログ | なし |
 | `log-3` | logs/YYYYMMDD.jsonl | 🅰 | 全員 | **`human` を削除** (log-2 → log-3) |
@@ -69,17 +69,17 @@ python -m src.extract.extract_params <音声ファイル> [--data-dir data]   # 
 
 - テンポは曲の途中で変わらないと見なす。拍の位置は ±10ms ほど、小節の頭は「スネアが 2・4 拍目に乗る」ことと「区間の変わり目は小節の頭にある」ことから決める。
 - 区間の種類は、区間のエネルギーと前後の並びから規則で付ける (最初と最後の静かな区間は intro / outro、上がっていって次がもっと高ければ build、曲の最大に近ければ drop、低ければ break、残りは verse)。
-- allin1 は macOS で入れにくいため、まだ使っていない。本物の曲で区間の推定が外れるようなら allin1 に切り替える。
+- allin1 は使わない (macOS で入れにくいため)。本物の曲で区間の推定が外れるときは、変わり目の探し方と種類の付け方の規則を直す。
 - 本物の曲は Git に入れられないので、テストには拍・小節・区間の答えが分かっている合成曲 (`src/extract/synth_song.py`) を使う。
 
 方策はこの区間の値を観測として使う。LLM 審査役には、曲の説明として文字で添えることがある (添えるかは JDG-02 で決める。`architecture.md` §5.1)。
 
 ---
 
-## 2. curves.json (① → ③・④) 🅱 — `curves-1`
+## 2. curves.json (① → ②・③・④) 🅱 — `curves-1`
 
 フレームごと (30fps) の値。配列の長さはすべて `n_frames` = `ceil(duration_sec × fps)` にそろえる。
-Notion では版がなかったが、出力するファイルにはすべて版を書く決まり (`spec.md` §6) なので `curves-1` を付けた。読むのは 🅱 だけ。
+Notion では版がなかったが、出力するファイルにはすべて版を書く決まり (`spec.md` §6) なので `curves-1` を付けた。🅱 の ③・④ のほか、🅰 の ② 方策 (観測の小節ごとの盛り上がりと打楽器の強さ) と学習中の報酬 (軽量版ルール評価) が読む。
 
 ```json
 {
@@ -319,6 +319,19 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] 
 ```bash
 python -m src.judge.judge data/<song_id>/ --audio <曲の音声> --base-url http://localhost:8000/v1 --model <モデル ID> [--runs <run_id> ...]
 ```
+
+### 5.2 trace/ — 実行の記録 (音声の解析から映像の出力まで) 🅰
+
+成果物 (brief.json / curves.json / cue.json / frames.json) には結果しか残らないので、「なぜその値になったか」を `data/<song_id>/<run_id>/trace/` に残す。あとで人や AI が処理を振り返ってデバッグするためのもの。`src/trace.py` が書き、`src/pipeline.py` は毎回残す (`--no-trace` で切る)。各段を単独で動かすときは `--trace <フォルダ>` で残す。他の段は読まないので、`schema_version` は付けていない。
+
+| ファイル | 中身 |
+|---|---|
+| `run.json` | 入力と設定 (`meta`)、Git のコミットと未コミットの変更の有無、段ごとの時間と状態 (`stages`)、できたファイル (`outputs`)、全体の状態 (`running` / `done` / `failed` / `interrupted`)。落ちたときは `error` と `traceback`。各ファイルの読み方 (`guide`) も入れる |
+| `extract.jsonl` | ① テンポの推定と折り返し、拍の並びの探索結果、小節の頭の決め方 (スネアと音量の段差の点数)、正規化の範囲 (curves.json は正規化後の値しか持たないため)、小節ごとの特徴・盛り上がり・変わり具合、区間の変わり目の候補と選んだ・外した理由、区間の種類を付けた理由 |
+| `plan.jsonl` | ② 区間ごとの素材の候補 (合わなさの内訳つき)、ステップごとの状態・行動マスク・観測 (名前つき)・選んだ行動・できた cue・報酬。ルールベースは選んだ理由、学習した方策は各次元の確率と状態の価値 |
+| `render.jsonl` | ③ cue ごとのフレームの範囲・素材の進む速さ、フレームごとの素材のフレーム番号・切替の進み・効果ごとの driver の値と強さ・合わせた加工の量・点滅ガードが抑えたか・JPEG の大きさ・平均輝度、評価用の映像を作った ffmpeg の結果 |
+
+どの行にも `t` (記録を始めてからの秒) と `event` (出来事の名前) がある。数は小数 4 桁に丸める。大きさは 3 分の曲で `render.jsonl` が 3MB ほど。
 
 ---
 

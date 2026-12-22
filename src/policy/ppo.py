@@ -16,6 +16,8 @@ from pathlib import Path
 import numpy as np
 from sb3_contrib import MaskablePPO
 
+from src import trace
+from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
 from src.policy.env import CueSheetEnv
 from src.reward.proxy import ProxyReward
 
@@ -64,9 +66,23 @@ def load_songs(data_dir: Path, song_ids: list[str] | None = None) -> tuple[list,
     return briefs, curves
 
 
-def make_env(briefs: list, curves: list, catalog: dict, alpha: float = 1.0) -> CueSheetEnv:
-    """学習用の環境。reset のたびに曲を 1 つ選び、エピソードの終わりに軽量版の報酬を出す。"""
-    return CueSheetEnv(briefs, catalog, episode_reward_fn=ProxyReward(curves, catalog, alpha))
+def make_env(
+    briefs: list, curves: list, catalog: dict, alpha: float = 1.0, shaping: bool = True
+) -> CueSheetEnv:
+    """学習用の環境。reset のたびに曲を 1 つ選び、エピソードの終わりに軽量版の報酬を出す。
+
+    shaping なら、書きかけのキューシートの点数をポテンシャルにして、ステップごとに報酬を整形する
+    (src/policy/env.py)。最適な方策は変わらず、途中の判断の良し悪しが伝わりやすくなる。
+    """
+    proxy = ProxyReward(curves, catalog, alpha)
+    return CueSheetEnv(
+        briefs,
+        catalog,
+        curves=curves,
+        episode_reward_fn=proxy,
+        potential_fn=proxy.potential if shaping else None,
+        gamma=HYPERPARAMS["gamma"],
+    )
 
 
 def new_model(env: CueSheetEnv, seed: int | None = None) -> MaskablePPO:
@@ -88,7 +104,31 @@ class PPOPolicy:
         return policy_info(self.model_path)
 
     def __call__(self, env: CueSheetEnv) -> list[int]:
-        action, _ = self.model.predict(
-            env.observation(), action_masks=env.action_masks(), deterministic=True
-        )
+        obs, masks = env.observation(), env.action_masks()
+        action, _ = self.model.predict(obs, action_masks=masks, deterministic=True)
+        if trace.active():
+            trace.note(rl=self._explain(env, obs, masks))
         return [int(a) for a in np.asarray(action)]
+
+    def _explain(self, env: CueSheetEnv, obs: np.ndarray, masks: np.ndarray) -> dict:
+        """記録用: 次元ごとの (マスク後の) 確率と、状態の価値の見積もり。"""
+        import torch
+
+        policy = self.model.policy
+        with torch.no_grad():
+            obs_t, _ = policy.obs_to_tensor(obs)
+            dist = policy.get_distribution(obs_t, action_masks=masks)
+            value = float(policy.predict_values(obs_t)[0, 0])
+        names = (
+            [c["id"] for c in env.candidates],
+            [str(s) for s in SPEEDS],
+            list(PRESET_NAMES),
+            list(TRANSITION_NAMES),
+        )
+        probs = {}
+        for dim, choices, d in zip(
+            ("clip", "speed", "preset", "transition"), names, dist.distributions, strict=True
+        ):
+            p = d.probs[0].tolist()
+            probs[dim] = {choices[k] if k < len(choices) else f"#{k}": v for k, v in enumerate(p)}
+        return {"probs": probs, "value": value}

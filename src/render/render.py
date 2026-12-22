@@ -16,7 +16,8 @@ data/<song_id>/<run_id>/frames/000000.jpg … と frames.json を書く。
 
 使い方:
     python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json \\
-        [--catalog catalog/clip_catalog.json] [--audio 曲.wav]
+        [--catalog catalog/clip_catalog.json] [--audio 曲.wav] [--trace <run_dir>/trace/]
+    --trace を付けると、フレームごとの素材・切替・加工の値を残す (src/trace.py)
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src import trace
 from src.extract.check import schema_errors
 from src.render.clips import DATASET_DIR, clip_path, probe, read_frames
 from src.render.compose import blend
@@ -119,6 +121,14 @@ class ClipLibrary:
         path = clip_path(self.clips[clip_id], self.dataset_dir)
         self._fps[clip_id] = probe(path).fps
         self._frames[clip_id] = read_frames(path, *self.size)
+        trace.record(
+            "clip_loaded",
+            clip=clip_id,
+            path=path,
+            fps=self._fps[clip_id],
+            n_frames=len(self._frames[clip_id]),
+            native_bpm=self.clips[clip_id]["native_bpm"],
+        )
         while len(self._frames) > CLIP_CACHE_SIZE:
             self._frames.popitem(last=False)
         return self._frames[clip_id]
@@ -131,7 +141,11 @@ class ClipLibrary:
 
     def frame_at(self, clip_id: str, pos: float) -> np.ndarray:
         frames = self.frames(clip_id)
-        return frames[int(pos) % len(frames)]
+        return frames[self.index_at(clip_id, pos)]
+
+    def index_at(self, clip_id: str, pos: float) -> int:
+        """pos (進んだフレーム数) のときに映す、素材のフレーム番号 (最後まで来たら頭に戻る)。"""
+        return int(pos) % len(self.frames(clip_id))
 
 
 def iter_frames(
@@ -140,22 +154,55 @@ def iter_frames(
     library: ClipLibrary,
     effect_fn: EffectFn | None = None,
 ) -> Iterator[np.ndarray]:
-    """曲の頭から 1 フレームずつ、合成したフレーム (RGB) を返す。"""
+    """曲の頭から 1 フレームずつ、合成したフレーム (RGB) を返す。
+
+    記録しているとき (src/trace.py) は、cue ごとに segment を書き、フレームごとの値を
+    trace.note() に置く (render() がフレームの行にまとめる)。
+    """
+    tracing = trace.active()
     prev_clip, prev_pos, prev_step = None, 0.0, 0.0
     cur_clip, cur_pos, cur_step = None, 0.0, 0.0
-    for seg in segments(sheet, timing):
+    for n, seg in enumerate(segments(sheet, timing)):
         cue = seg.cue
         if seg.changes_clip:
             prev_clip, prev_pos, prev_step = cur_clip, cur_pos, cur_step
             cur_clip, cur_pos = cue["clip"], 0.0
         cur_step = library.step(cur_clip, cue["speed"], timing.bpm)
+        trace.record(
+            "segment",
+            segment=n,
+            bar=cue["bar"],
+            n_bars=cue["n_bars"],
+            frames=[seg.start, seg.end],
+            clip=cur_clip,
+            speed=cue["speed"],
+            clip_step=cur_step,
+            starts_at_clip_frame=library.index_at(cur_clip, cur_pos),
+            changes_clip=seg.changes_clip,
+            transition=cue["transition"],
+            transition_frames=seg.transition_frames,
+            prev_clip=prev_clip if seg.transition_frames else None,
+            effect_preset=cue["effect_preset"],
+            effects=cue["effects"],
+        )
         for i in range(seg.start, seg.end):
             frame = library.frame_at(cur_clip, cur_pos)
             k = i - seg.start
+            if tracing:
+                trace.note(segment=n, clip=cur_clip, clip_frame=library.index_at(cur_clip, cur_pos))
             if k < seg.transition_frames and prev_clip is not None:
                 old = library.frame_at(prev_clip, prev_pos)
                 progress = (k + 1) / (seg.transition_frames + 1)
                 frame = blend(cue["transition"]["type"], old, frame, progress, seg.seed, i)
+                if tracing:
+                    trace.note(
+                        mix={
+                            "type": cue["transition"]["type"],
+                            "progress": progress,
+                            "prev_clip": prev_clip,
+                            "prev_clip_frame": library.index_at(prev_clip, prev_pos),
+                        }
+                    )
                 prev_pos += prev_step
             if effect_fn is not None:
                 frame = effect_fn(frame, cue, i)
@@ -194,29 +241,39 @@ def frames_errors(doc: dict, run_dir: Path) -> list[str]:
 
 def write_preview(frames_dir: Path, audio: Path, out: Path) -> Path:
     """JPEG フレームと曲の音声から、評価用の映像 (mp4) を作る。"""
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-y",
-            "-framerate",
-            str(FPS),
-            "-i",
-            str(frames_dir / "%06d.jpg"),
-            "-i",
-            str(audio),
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-shortest",
-            str(out),
-        ],
-        check=True,
+    command = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-y",
+        "-framerate",
+        str(FPS),
+        "-i",
+        str(frames_dir / "%06d.jpg"),
+        "-i",
+        str(audio),
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        str(out),
+    ]
+    trace.record("preview_start", command=command)
+    result = subprocess.run(command, capture_output=True, text=True)
+    trace.record(
+        "preview",
+        returncode=result.returncode,
+        stderr=result.stderr[-4000:],
+        bytes=out.stat().st_size if out.exists() else None,
     )
+    if result.returncode != 0:
+        raise subprocess.CalledProcessError(
+            result.returncode, command, result.stdout, result.stderr
+        )
+    trace.output("preview", out)
     return out
 
 
@@ -248,6 +305,18 @@ def render(
     sheet = envelope["cue_sheet"]
     g = sheet["global"]
     timing = Timing(curves["n_frames"], g["bpm"], g["bar_sec"], curves["bar_offset_sec"])
+    trace.record(
+        "start",
+        cue=cue_path,
+        curves=curves_path,
+        catalog=catalog_path,
+        timing=timing.__dict__,
+        size=[width, height],
+        jpeg_quality=quality,
+        effects=effects,
+        custom_effect_fn=effect_fn is not None,
+        audio=audio,
+    )
 
     run_dir = run_dir or cue_path.parent
     frames_dir = run_dir / "frames"
@@ -259,11 +328,21 @@ def render(
         effect_fn = CurveEffects(curves, FPS, jpeg_quality=quality)
     library = ClipLibrary(catalog, dataset_dir, width, height)
     listing = []
+    tracing = trace.active()
     for i, frame in enumerate(iter_frames(sheet, timing, library, effect_fn)):
         data = encode_jpeg(frame, quality)
         name = f"frames/{i:06d}.jpg"
         (run_dir / name).write_bytes(data)
         listing.append({"i": i, "t_sec": round(i / FPS, 3), "file": name, "bytes": len(data)})
+        if tracing:
+            trace.record(
+                "frame",
+                i=i,
+                t_sec=i / FPS,
+                bytes=len(data),
+                mean_luma=float(frame.mean()),
+                **trace.take_notes(),
+            )
 
     doc = {
         "schema_version": "frame-1",
@@ -280,6 +359,16 @@ def render(
         raise ValueError("frames.json が検査を通らない:\n" + "\n".join(errors))
     path = run_dir / "frames.json"
     path.write_text(json.dumps(doc, separators=(",", ":")) + "\n", encoding="utf-8")
+    if tracing:
+        sizes = [f["bytes"] for f in listing]
+        guard = getattr(effect_fn, "guard", None)
+        trace.record(
+            "done",
+            n_frames=len(listing),
+            guard_damped=getattr(guard, "damped", None),
+            jpeg_bytes={"mean": float(np.mean(sizes)), "max": max(sizes)} if sizes else None,
+        )
+        trace.output("frames", path)
     if audio is not None:
         write_preview(frames_dir, audio, run_dir / "preview.mp4")
     return path
@@ -296,19 +385,23 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--quality", type=int, default=JPEG_QUALITY)
     parser.add_argument("--audio", type=Path, default=None, help="評価用の映像 (mp4) に重ねる曲")
     parser.add_argument("--no-effects", action="store_true", help="音に合わせた加工をかけない")
-    args = parser.parse_args(argv)
-    path = render(
-        args.run_dir / "cue.json",
-        args.curves,
-        args.run_dir,
-        catalog_path=args.catalog,
-        dataset_dir=args.dataset_dir,
-        width=args.width,
-        height=args.height,
-        quality=args.quality,
-        audio=args.audio,
-        effects=not args.no_effects,
+    parser.add_argument(
+        "--trace", type=Path, default=None, help="実行の記録 (src/trace.py) を残すフォルダ"
     )
+    args = parser.parse_args(argv)
+    with trace.recording(args.trace, meta=vars(args)), trace.stage("render"):
+        path = render(
+            args.run_dir / "cue.json",
+            args.curves,
+            args.run_dir,
+            catalog_path=args.catalog,
+            dataset_dir=args.dataset_dir,
+            width=args.width,
+            height=args.height,
+            quality=args.quality,
+            audio=args.audio,
+            effects=not args.no_effects,
+        )
     print(path)
 
 
