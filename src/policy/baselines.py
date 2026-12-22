@@ -7,6 +7,8 @@
 - エネルギーが高い区間ほど動きの大きい素材を選ぶ。区間の種類に合うカテゴリ
   (ドロップはレーザー・ストロボ・グリッチ、ブレイクは万華鏡、ビルドアップはトンネル) を少し優先する
 - 同じ素材を一定時間 (HOLD_BARS) 続けてから切り替える
+- 効果プリセットは区間の種類ごとの並び (LABEL_PRESETS) から、フレーズ (4 小節) ごとに順に替える。
+  素材を続けている間も演出は変わる (VJ が拡大・分割・モノクロなどを次々にかけるのと同じ)
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import numpy as np
 
 from src import trace
 from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
-from src.policy.env import CueSheetEnv
+from src.policy.env import PHRASE_BARS, CueSheetEnv
 
 Policy = Callable[[CueSheetEnv], list[int]]
 
@@ -73,13 +75,23 @@ PREFERRED_CATEGORIES = {
     "outro": {"kaleidoscope", "particles", "circle"},
 }
 LABEL_PRESETS = {
-    "intro": "slow_hue",
-    "build": "build_zoom",
-    "drop": "drop_full",
-    "break": "slow_hue",
-    "verse": "kick_pulse",
-    "outro": "slow_hue",
+    "intro": ("slow_hue", "mono_fade", "feedback_trail"),
+    "build": ("build_zoom", "split_grow", "mirror_spin"),
+    "drop": (
+        "drop_full",
+        "split_beat",
+        "mono_kick",
+        "mirror_snare",
+        "invert_snare",
+        "pixel_snare",
+        "split_grow",
+        "feedback_trail",
+    ),
+    "break": ("slow_hue", "mono_fade", "feedback_trail"),
+    "verse": ("kick_pulse", "mono_kick", "mirror_snare", "pixel_snare", "split_grow"),
+    "outro": ("slow_hue", "mono_fade", "feedback_trail"),
 }
+"""区間の種類ごとに、フレーズごとに順に使う効果プリセット。"""
 LABEL_TRANSITIONS = {
     "intro": "crossfade",
     "build": "wipe",
@@ -101,6 +113,31 @@ def _target_speed(energy: float) -> float:
 def _nearest_allowed(mask: np.ndarray, target: int) -> int:
     allowed = np.flatnonzero(mask)
     return int(allowed[np.argmin(np.abs(allowed - target))])
+
+
+ORDERED_LABELS = {"intro", "build", "outro"}
+"""区間の中で流れのある種類。区間の頭から並びの順に使う (build なら後ろほど強い演出)。
+ほかの種類は曲の頭から数えたフレーズの番号で回し、同じ種類の区間が続いても同じ演出から始めない。"""
+
+
+def _rotated_preset(label: str, bar: int, section_start: int) -> str:
+    """小節 bar から始まるフレーズで使う効果プリセット。隣り合うフレーズでは必ず替わる。"""
+    presets = LABEL_PRESETS[label]
+    origin = section_start if label in ORDERED_LABELS else 0
+    return presets[((bar - origin) // PHRASE_BARS) % len(presets)]
+
+
+def _pick_preset(label: str, wanted: str, mask: np.ndarray, prev: str | None) -> int:
+    """wanted が選べなければ (点滅の上限など)、並びで次のものを順に試す。直前と同じものは避ける。
+    どれも選べなければ plain。"""
+    presets = LABEL_PRESETS[label]
+    k = presets.index(wanted)
+    order = presets[k:] + presets[:k]
+    allowed = [p for p in order if mask[PRESET_NAMES.index(p)]]
+    fresh = [p for p in allowed if p != prev]
+    if fresh:
+        return PRESET_NAMES.index(fresh[0])
+    return PRESET_NAMES.index(allowed[0] if allowed else "plain")
 
 
 def rule_policy(env: CueSheetEnv) -> list[int]:
@@ -128,8 +165,8 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
         why = "区間に最も合う素材 (区間の頭か、前の素材が選べない)"
 
     speed_i = _nearest_allowed(speed_mask, SPEEDS.index(_target_speed(energy)))
-    preset = PRESET_NAMES.index(LABEL_PRESETS[label])
-    preset_i = preset if preset_mask[preset] else PRESET_NAMES.index("plain")
+    wanted = _rotated_preset(label, env.phrase.bar, section["bars"][0])
+    preset_i = _pick_preset(label, wanted, preset_mask, env.prev_preset)
     transition_i = _nearest_allowed(
         transition_mask, TRANSITION_NAMES.index(LABEL_TRANSITIONS[label])
     )
@@ -138,8 +175,8 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
             "clip_reason": why,
             "clip_mismatch": {ids[k]: mismatch(i) for k, i in enumerate(allowed)},
             "target_speed": _target_speed(energy),
-            "wanted_preset": LABEL_PRESETS[label],
-            "preset_allowed": bool(preset_mask[preset]),
+            "wanted_preset": wanted,
+            "preset_allowed": bool(preset_mask[PRESET_NAMES.index(wanted)]),
             "wanted_transition": LABEL_TRANSITIONS[label],
         }
     )

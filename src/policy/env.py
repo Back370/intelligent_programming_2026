@@ -483,6 +483,11 @@ class CueSheetEnv(gym.Env):
         return self.brief["sections"][self.phrase.section]
 
     @property
+    def prev_preset(self) -> str | None:
+        """1 つ前のフレーズで選んだ効果プリセット (曲の最初は None)。"""
+        return self._prev_preset
+
+    @property
     def run_clip(self) -> str | None:
         """直前の cue の素材 (曲の最初は None)。"""
         return self._run_clip

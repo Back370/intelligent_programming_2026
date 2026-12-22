@@ -152,4 +152,4 @@ def test_action_masks_is_flat_concatenation(brief):
     flat = env.action_masks()
 
     assert flat.dtype == bool
-    assert flat.shape == (6 + 4 + 10 + 4,)
+    assert flat.shape == (6 + 4 + len(PRESET_NAMES) + 4,)

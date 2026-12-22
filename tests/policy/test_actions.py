@@ -13,13 +13,33 @@ from src.policy.actions import (
 from src.policy.validate_cue import validate_cue_sheet
 
 
-def test_ten_presets():
-    assert len(PRESET_NAMES) == 10
-    assert "plain" in PRESET_NAMES and EFFECT_PRESETS["plain"] == []
+def test_nineteen_presets_with_old_ten_first():
+    # 並びの番号が行動の値なので、足すときは末尾に足す (前からある 10 種類の番号は変えない)
+    assert len(PRESET_NAMES) == 19
+    assert PRESET_NAMES[:10] == (
+        "plain",
+        "slow_hue",
+        "kick_pulse",
+        "bass_glow",
+        "kick_zoom",
+        "high_shift",
+        "build_zoom",
+        "drop_full",
+        "snare_strobe",
+        "kick_strobe",
+    )
+    assert EFFECT_PRESETS["plain"] == []
 
 
 def test_action_space_size():
-    assert ACTION_NVEC == (6, 4, 10, 4)
+    assert ACTION_NVEC == (6, 4, 19, 4)
+
+
+def test_invert_counts_as_flashing_but_phase_drivers_do_not():
+    snare = [{"type": "invert", "driver": "snare", "amount": 1.0}]
+    assert effects_flash_rate(snare, 120) == pytest.approx(1.0)  # 2・4 拍目で入れ替わる
+    steady = [{"type": "invert", "driver": "const", "amount": 1.0}]
+    assert effects_flash_rate(steady, 120) == 0
 
 
 @pytest.mark.parametrize("preset", PRESET_NAMES)

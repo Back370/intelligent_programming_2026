@@ -2,7 +2,13 @@ import random
 
 import numpy as np
 
-from src.policy.baselines import HOLD_BARS, RandomPolicy, rule_policy, run_episode
+from src.policy.baselines import (
+    HOLD_BARS,
+    LABEL_PRESETS,
+    RandomPolicy,
+    rule_policy,
+    run_episode,
+)
 from src.policy.env import CueSheetEnv
 from src.policy.validate_cue import validate_cue_sheet
 from tests.policy.conftest import CLIPS, make_brief, make_section, random_brief
@@ -44,6 +50,30 @@ def test_rule_policy_holds_clip_then_switches(catalog):
     hold = HOLD_BARS // 4
     assert clips[:hold] == [clips[0]] * hold
     assert clips[hold] != clips[0]
+
+
+def test_rule_policy_changes_effect_every_phrase(catalog):
+    """素材を続けている間も、フレーズ (4 小節) ごとに演出を替える。"""
+    brief = make_brief([make_section("s0", "drop", 0, 23, 0.9)])
+
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+
+    presets = [cue["effect_preset"] for cue in sheet["sections"][0]["cues"]]
+    assert all(a != b for a, b in zip(presets, presets[1:], strict=False))
+    assert set(presets) <= set(LABEL_PRESETS["drop"])
+    assert len(set(presets)) == len(presets)  # 6 フレーズなら同じ演出に戻らない
+
+
+def test_rule_policy_build_starts_from_first_preset(catalog):
+    """build は区間の頭から並びの順に使う (後ろほど強い演出)。"""
+    brief = make_brief(
+        [make_section("s0", "verse", 0, 6, 0.5), make_section("s1", "build", 7, 14, 0.7)]
+    )
+
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+
+    presets = [cue["effect_preset"] for cue in sheet["sections"][1]["cues"]]
+    assert presets == list(LABEL_PRESETS["build"][:2])
 
 
 def test_baselines_pass_validation_on_random_songs(catalog):
