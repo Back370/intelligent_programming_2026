@@ -13,9 +13,10 @@
 行動マスク (MaskablePPO の action_masks()):
 - 素材: 候補にない番号を選べなくする。同じ素材が 2 小節未満で切り替わる場合
   (1 小節だけの区間で素材を変えた直後と、曲の最後の 1 小節) は、前の素材しか選べなくする
-- 速さ・効果: 点滅の見積もりが 1 秒 3 回を超える組み合わせを選べなくする。
-  マスクは次元ごとに独立にかかるので、選べる素材と速さのうち最も点滅の多い組み合わせでも
-  上限を超えないように、効果を絞る (保守的。本当の検査は映像で行う)
+- 速さ・効果: 選べる素材のどれか 1 本と組めば点滅の見積もりが 1 秒 3 回以下になる値だけを
+  選べるようにする。マスクは次元ごとに独立にかかるので、選んだ素材とでは上限を超える組み合わせが
+  残る。そのときは step で速さを安全な値まで下げ、それでも超えるなら効果を plain にする
+  (点滅の多い素材が候補に 1 本あるだけで、区間全体の速さを縛らないため。本当の検査は映像で行う)
 
 観測 (docs/architecture.md §4「観測」):
 - 今の区間の特徴 (brief.json)
@@ -402,7 +403,7 @@ class CueSheetEnv(gym.Env):
 
         phrase = self.phrase
         clip = self.candidates[clip_i]["id"]
-        preset = PRESET_NAMES[preset_i]
+        speed_i, preset = self._make_safe(self.candidates[clip_i], speed_i, PRESET_NAMES[preset_i])
         if clip == self._run_clip or self._run_clip is None:
             transition = {"type": "none", "beats": 0}
         else:
@@ -606,6 +607,33 @@ class CueSheetEnv(gym.Env):
             "observation": dict(zip(observation_names(), obs.tolist(), strict=True)),
         }
 
+    def _make_safe(self, clip: dict, speed_i: int, preset: str) -> tuple[int, str]:
+        """選んだ素材・速さ・効果の組が点滅の上限を超えるなら、速さを安全な値まで下げる。
+        いちばん遅くしても超えるなら効果を plain にして、もう一度速さを選び直す。"""
+        bpm = self.brief["bpm"]
+
+        def fastest_safe(name: str) -> int | None:
+            extra = 0.0 if name == "plain" else effects_flash_rate(EFFECT_PRESETS[name], bpm)
+            for i in range(speed_i, -1, -1):
+                if clip_flash_rate(clip, SPEEDS[i]) + extra <= FLASH_LIMIT_PER_SEC:
+                    return i
+            return None
+
+        safe_i, safe_preset = fastest_safe(preset), preset
+        if safe_i is None:
+            safe_preset = "plain"
+            safe_i = fastest_safe("plain")
+        if safe_i is None:
+            safe_i = 0  # どの速さでも超える素材は、ほかに選べる素材がないときだけ残る
+        if (safe_i, safe_preset) != (speed_i, preset):
+            trace.note(
+                made_safe={
+                    "speed": [SPEEDS[speed_i], SPEEDS[safe_i]],
+                    "preset": [preset, safe_preset],
+                }
+            )
+        return safe_i, safe_preset
+
     def _forced_clip(self) -> str | None:
         """同じ素材を 2 小節以上続ける決まりのために、前の素材を続けるしかないときはその id。"""
         if self._run_clip is None:
@@ -633,23 +661,20 @@ class CueSheetEnv(gym.Env):
             clip_ok &= calm
         allowed = [c for i, c in enumerate(self.candidates) if clip_ok[i]]
 
+        # どれか 1 本の素材と組めば上限以下になる速さ・効果を選べるようにする。
+        # 選んだ素材とでは上限を超える組み合わせは、step で直す (_make_safe)
         speed_ok = np.array(
-            [max(clip_flash_rate(c, s) for c in allowed) <= FLASH_LIMIT_PER_SEC for s in SPEEDS]
+            [min(clip_flash_rate(c, s) for c in allowed) <= FLASH_LIMIT_PER_SEC for s in SPEEDS]
         )
         if not speed_ok.any():
             speed_ok[0] = True
 
-        worst = max(
-            clip_flash_rate(c, s)
-            for c in allowed
-            for s, ok in zip(SPEEDS, speed_ok, strict=True)
-            if ok
-        )
+        calmest = min(clip_flash_rate(c, SPEEDS[0]) for c in allowed)
         bpm = self.brief["bpm"]
         preset_ok = np.array(
             [
                 name == "plain"
-                or worst + effects_flash_rate(EFFECT_PRESETS[name], bpm) <= FLASH_LIMIT_PER_SEC
+                or calmest + effects_flash_rate(EFFECT_PRESETS[name], bpm) <= FLASH_LIMIT_PER_SEC
                 for name in PRESET_NAMES
             ]
         )

@@ -18,7 +18,13 @@ from collections.abc import Callable
 import numpy as np
 
 from src import trace
-from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
+from src.policy.actions import (
+    FLASH_LIMIT_PER_SEC,
+    PRESET_NAMES,
+    SPEEDS,
+    TRANSITION_NAMES,
+    clip_flash_rate,
+)
 from src.policy.env import PHRASE_BARS, CueSheetEnv
 
 Policy = Callable[[CueSheetEnv], list[int]]
@@ -65,6 +71,9 @@ HOLD_BARS = 8
 """ルールベース方策が同じ素材を続ける小節数の目安。"""
 CATEGORY_BONUS = 0.2
 """区間の種類に合うカテゴリの素材を、motion の差に換算してどれだけ優先するか。"""
+SLOW_PENALTY = 0.3
+"""狙った速さで流すと点滅の上限を超える素材の、合わなさに足す値。環境が速さを下げてしまい、
+盛り上がる区間で映像が弱くなるため。"""
 
 PREFERRED_CATEGORIES = {
     "intro": {"kaleidoscope", "particles", "circle"},
@@ -146,10 +155,13 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
     section = env.section
     energy, label = section["energy"], section["label"]
 
+    target_speed = _target_speed(energy)
+
     def mismatch(i: int) -> float:
         clip = env.candidates[i]
         bonus = CATEGORY_BONUS if clip["category"] in PREFERRED_CATEGORIES[label] else 0.0
-        return abs(clip["motion"] - energy) - bonus
+        slow = SLOW_PENALTY if clip_flash_rate(clip, target_speed) > FLASH_LIMIT_PER_SEC else 0.0
+        return abs(clip["motion"] - energy) - bonus + slow
 
     allowed = sorted(np.flatnonzero(clip_mask), key=lambda i: (mismatch(i), i))
     ids = [env.candidates[i]["id"] for i in allowed]
@@ -164,7 +176,7 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
         clip_i = allowed[0]  # 区間の頭では、区間に最も合う素材を選び直す
         why = "区間に最も合う素材 (区間の頭か、前の素材が選べない)"
 
-    speed_i = _nearest_allowed(speed_mask, SPEEDS.index(_target_speed(energy)))
+    speed_i = _nearest_allowed(speed_mask, SPEEDS.index(target_speed))
     wanted = _rotated_preset(label, env.phrase.bar, section["bars"][0])
     preset_i = _pick_preset(label, wanted, preset_mask, env.prev_preset)
     transition_i = _nearest_allowed(
@@ -174,7 +186,7 @@ def rule_policy(env: CueSheetEnv) -> list[int]:
         rule={
             "clip_reason": why,
             "clip_mismatch": {ids[k]: mismatch(i) for k, i in enumerate(allowed)},
-            "target_speed": _target_speed(energy),
+            "target_speed": target_speed,
             "wanted_preset": wanted,
             "preset_allowed": bool(preset_mask[PRESET_NAMES.index(wanted)]),
             "wanted_transition": LABEL_TRANSITIONS[label],

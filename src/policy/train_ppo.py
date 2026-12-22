@@ -43,6 +43,7 @@ import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.logger import configure
 
+from src.eval.clip_profiles import PROFILES_PATH, load_profiles
 from src.policy.check_real import check_real
 from src.policy.plan import catalog_version
 from src.policy.ppo import (
@@ -245,11 +246,17 @@ def train(
     real_check_every: int = 0,
     real_check_n: int = 20,
     shaping: bool = True,
+    profiles_path: Path | None = PROFILES_PATH,
 ) -> Path:
-    """方策を学習し、最後に保存した方策のパスを返す。"""
+    """方策を学習し、最後に保存した方策のパスを返す。
+
+    profiles_path の表 (src/eval/clip_profiles.py) があれば、学習中の報酬 (軽量版) は
+    それで見積もる。
+    """
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     briefs, curves = load_songs(data_dir, song_ids)
-    env = make_env(briefs, curves, catalog, shaping=shaping)
+    profiles = load_profiles(profiles_path) if profiles_path else None
+    env = make_env(briefs, curves, catalog, shaping=shaping, profiles=profiles)
     model = new_model(env, seed=seed)
     run_log = RunLog(
         logs_dir / TRAIN_LOGS / f"{_run_id()}-{version}",
@@ -262,6 +269,7 @@ def train(
             "version": version,
             "seed": seed,
             "shaping": shaping,
+            "clip_profiles": str(profiles_path) if profiles else None,
             "save_every": save_every,
             "log_every": log_every,
             "real_check_every": real_check_every,
@@ -330,6 +338,13 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="報酬を整形せず、エピソードの終わりの報酬だけにする",
     )
+    parser.add_argument(
+        "--clip-profiles",
+        type=Path,
+        default=PROFILES_PATH,
+        help="素材のフレームごとの特徴の表 (なければカタログの値で見積もる)",
+    )
+    parser.add_argument("--no-clip-profiles", action="store_true", help="表を使わない")
     args = parser.parse_args(argv)
     path = train(
         args.data_dir,
@@ -345,6 +360,7 @@ def main(argv: list[str] | None = None) -> None:
         real_check_every=args.real_check_every,
         real_check_n=args.real_check_n,
         shaping=not args.no_shaping,
+        profiles_path=None if args.no_clip_profiles else args.clip_profiles,
     )
     print(path)
 

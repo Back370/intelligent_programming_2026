@@ -27,7 +27,7 @@ from src.policy.validate_cue import validate_cue_document
 DEFAULT_CATALOG_VERSION = "cat-v1"
 POLICY_INFO = {
     "random": {"algo": "random", "version": "random-v1", "checkpoint": None},
-    "rule": {"algo": "rule", "version": "rule-v1", "checkpoint": None},
+    "rule": {"algo": "rule", "version": "rule-v2", "checkpoint": None},
 }
 
 

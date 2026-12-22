@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.eval.clip_profiles import load_profiles
 from src.eval.rule_eval import WEIGHTS, spearman
 from src.eval.rule_eval_lite import LiteEvaluator
 
@@ -42,12 +43,12 @@ def agreement(pairs: list[tuple[dict, dict]]) -> dict:
     return out
 
 
-def collect(data_dir: Path, catalog: dict) -> list[tuple[dict, dict]]:
+def collect(data_dir: Path, catalog: dict, profiles: dict | None = None) -> list[tuple[dict, dict]]:
     """data_dir の下の、score.json と cue.json のそろった実行を軽量版でも採点する。"""
     pairs = []
     for curves_path in sorted(data_dir.glob("*/curves.json")):
         curves = json.loads(curves_path.read_text(encoding="utf-8"))
-        lite = LiteEvaluator(curves, catalog)
+        lite = LiteEvaluator(curves, catalog, profiles)
         for score_path in sorted(curves_path.parent.glob("*/score.json")):
             cue_path = score_path.parent / "cue.json"
             if not cue_path.exists():
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--catalog", type=Path, default=Path("catalog/clip_catalog.json"))
     args = parser.parse_args(argv)
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
-    pairs = collect(args.data_dir, catalog)
+    pairs = collect(args.data_dir, catalog, load_profiles())
     if not pairs:
         raise SystemExit(f"{args.data_dir} に score.json のある実行がない")
     print(json.dumps(agreement(pairs), ensure_ascii=False, indent=2))

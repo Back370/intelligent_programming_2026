@@ -32,10 +32,16 @@ class ProxyReward:
         curves: curves.json (curves-1) の中身。1 つか、学習に使う曲の一覧。
         catalog: clip_catalog.json の中身。
         alpha: 報酬のうちルール評価の割合。今は 1 だけ。
+        profiles: 素材のフレームごとの特徴の表 (src/eval/clip_profiles.py の load_profiles())。
+            渡すと軽量版がそれで見積もる (本物とのずれが小さい)。
     """
 
     def __init__(
-        self, curves: dict | Sequence[dict], catalog: list | dict, alpha: float = 1.0
+        self,
+        curves: dict | Sequence[dict],
+        catalog: list | dict,
+        alpha: float = 1.0,
+        profiles: dict | None = None,
     ) -> None:
         if alpha != 1:
             raise NotImplementedError(
@@ -44,7 +50,8 @@ class ProxyReward:
         self.alpha = alpha
         curves_list = [curves] if isinstance(curves, dict) else list(curves)
         self._catalog = catalog
-        self._lite = {c["song_id"]: LiteEvaluator(c, catalog) for c in curves_list}
+        self._profiles = profiles
+        self._lite = {c["song_id"]: LiteEvaluator(c, catalog, profiles) for c in curves_list}
         self._arrays = {c["song_id"]: _frame_arrays(c) for c in curves_list}
 
     @property
@@ -84,7 +91,7 @@ class ProxyReward:
         end = _bar_frame(curves, sheet["global"]["bar_sec"], sheet["global"]["n_bars"])
         prefix = {**curves, **{k: a[:end] for k, a in self._arrays[song_id].items()}}
         prefix["n_frames"] = end
-        score = LiteEvaluator(prefix, self._catalog)(
+        score = LiteEvaluator(prefix, self._catalog, self._profiles)(
             {"song_id": song_id, "run_id": PLACEHOLDER_RUN_ID, "cue_sheet": sheet}
         )
         return combine(score["total"], None, self.alpha, hard_ok=score["hard_ok"])

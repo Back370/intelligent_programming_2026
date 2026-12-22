@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.eval.clip_profiles import load_profiles
 from src.eval.compare_lite import agreement
 from src.eval.rule_eval import score_run
 from src.eval.rule_eval_lite import LiteEvaluator
@@ -75,6 +76,7 @@ def check_real(
     曲は重ねずに渡す。報酬モデル (RWD-02) ができるまでは alpha = 1 (ルールのみ)。
     """
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    profiles = load_profiles()
     pairs, runs = [], []
     for song_id in song_ids:
         song_dir = data_dir / song_id
@@ -90,7 +92,9 @@ def check_real(
         )
         real = json.loads(score_path.read_text(encoding="utf-8"))
         curves = json.loads(curves_path.read_text(encoding="utf-8"))
-        lite = LiteEvaluator(curves, catalog)(json.loads(cue_path.read_text(encoding="utf-8")))
+        lite = LiteEvaluator(curves, catalog, profiles)(
+            json.loads(cue_path.read_text(encoding="utf-8"))
+        )
         pairs.append((real, lite))
         runs.append(str(run_dir))
         if not keep_frames:

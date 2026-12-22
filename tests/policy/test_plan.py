@@ -6,6 +6,8 @@ from src import trace
 from src.policy.plan import main, make_cue_document, write_cue
 from src.policy.validate_cue import validate_cue_document
 
+VERSIONS = {"random": "random-v1", "rule": "rule-v2"}
+
 RUN_ID = "20261214-153012-a1b2"
 
 
@@ -15,7 +17,7 @@ def test_cue_document_is_valid_envelope(brief, catalog, planner):
 
     assert validate_cue_document(doc, brief=brief, catalog=catalog) == []
     assert doc["planner"] == planner
-    assert doc["policy"] == {"algo": planner, "version": f"{planner}-v1", "checkpoint": None}
+    assert doc["policy"] == {"algo": planner, "version": VERSIONS[planner], "checkpoint": None}
     assert (doc["song_id"], doc["run_id"]) == (brief["song_id"], RUN_ID)
 
 

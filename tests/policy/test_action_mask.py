@@ -98,8 +98,9 @@ def test_one_bar_switch_is_allowed_when_followed_by_more_phrases():
     assert env.masks()[0].sum() > 1
 
 
-def test_strobe_presets_masked_when_flashy_clip_is_selectable():
-    # 128 BPM で kick_strobe は 1 秒 2.13 回。strobe_hit_01 (2.0 回) と足すと 3 回を超える
+def test_flashy_candidate_does_not_restrict_speed_or_effects_of_others():
+    """点滅の多い素材が候補に 1 本あっても、ほかの素材と組めば安全な速さ・効果は選べる。"""
+    # strobe_hit_01 は 2 倍速で 1 秒 4 回だが、laser_sweep_01 は 2 倍速でも 0.8 回
     env = CueSheetEnv(
         make_brief([make_section("s0", "drop", 0, 7, 0.95)], bpm=128),
         catalog_of("strobe_hit_01", "laser_sweep_01"),
@@ -108,16 +109,67 @@ def test_strobe_presets_masked_when_flashy_clip_is_selectable():
 
     _, speed_mask, preset_mask, _ = env.masks()
 
+    assert speed_mask.all()
     allowed_presets = {name for name, ok in zip(PRESET_NAMES, preset_mask, strict=True) if ok}
-    assert "plain" in allowed_presets
-    assert not allowed_presets & STROBE_PRESETS
-    # strobe_hit_01 を 2 倍速にすると 1 秒 4 回
-    assert dict(zip(SPEEDS, speed_mask.tolist(), strict=True)) == {
-        0.25: True,
-        0.5: True,
-        1: True,
-        2: False,
-    }
+    assert STROBE_PRESETS <= allowed_presets
+
+
+def test_unsafe_speed_is_lowered_for_chosen_clip():
+    # strobe_hit_01 を 2 倍速にすると 1 秒 4 回。上限 (3 回) 以下の 1 倍速に下げる
+    env = CueSheetEnv(
+        make_brief([make_section("s0", "drop", 0, 7, 0.95)], bpm=128),
+        catalog_of("strobe_hit_01", "laser_sweep_01"),
+    )
+    env.reset(seed=0)
+
+    action = [
+        candidate_index(env, "strobe_hit_01"),
+        SPEEDS.index(2),
+        PRESET_NAMES.index("plain"),
+        0,
+    ]
+    cue = env.step(action)[4]["cue"]
+
+    assert cue["speed"] == 1
+    assert cue["effect_preset"] == "plain"
+
+
+def test_unsafe_effect_falls_back_to_plain():
+    # strobe_hit_01 は 0.25 倍速で 1 秒 3 回。128 BPM の kick_strobe (2.13 回) は足せない
+    env = CueSheetEnv(
+        make_brief([make_section("s0", "drop", 0, 7, 0.95)], bpm=128),
+        catalog_of("strobe_hit_01", "laser_sweep_01", strobe_hit_01=12.0),
+    )
+    env.reset(seed=0)
+
+    action = [
+        candidate_index(env, "strobe_hit_01"),
+        SPEEDS.index(1),
+        PRESET_NAMES.index("kick_strobe"),
+        0,
+    ]
+    cue = env.step(action)[4]["cue"]
+
+    assert cue["effect_preset"] == "plain"
+    assert cue["speed"] == 0.25
+
+
+def test_safe_choice_is_kept():
+    env = CueSheetEnv(
+        make_brief([make_section("s0", "drop", 0, 7, 0.95)], bpm=128),
+        catalog_of("strobe_hit_01", "laser_sweep_01"),
+    )
+    env.reset(seed=0)
+
+    action = [
+        candidate_index(env, "laser_sweep_01"),
+        SPEEDS.index(2),
+        PRESET_NAMES.index("kick_strobe"),
+        0,
+    ]
+    cue = env.step(action)[4]["cue"]
+
+    assert (cue["speed"], cue["effect_preset"]) == (2, "kick_strobe")
 
 
 def test_strobe_presets_allowed_with_calm_clips():
