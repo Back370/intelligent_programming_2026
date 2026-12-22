@@ -59,7 +59,7 @@ from src.render.effects import (
     beat_heads,
     split_count,
 )
-from src.render.render import WIDTH, Timing, segments
+from src.render.render import WIDTH, Timing, hits_of, segments
 
 FPS = R.FPS
 CATEGORIES = (
@@ -324,7 +324,9 @@ class LiteEvaluator:
         """キューシートから、映像の特徴 (rule_eval.VideoFeatures) を見積もる。"""
         n = self.n
         g = sheet["global"]
-        timing = Timing(n, g["bpm"], g["bar_sec"], self.curves["bar_offset_sec"])
+        timing = Timing(
+            n, g["bpm"], g["bar_sec"], self.curves["bar_offset_sec"], hits_of(self.curves)
+        )
         base_b = np.zeros(n)
         motion = np.zeros(n)
         change = np.zeros(n)

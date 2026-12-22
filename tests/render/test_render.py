@@ -282,3 +282,24 @@ def test_render_trace_has_one_line_per_frame(song, tmp_path):
         "segment",
         "done",
     ]
+
+
+def test_drop_hits_move_only_that_cue():
+    cues = [make_cue(0, "a"), make_cue(2, "b", "cut"), make_cue(4, "c", "cut")]
+    grid = rd.Timing(480, BPM, 2.0, 0.0)
+    moved = rd.Timing(480, BPM, 2.0, 0.0, {2: 3.0})
+    assert [s.start for s in rd.segments(make_sheet(cues), grid)] == [0, 120, 240]
+    out = rd.segments(make_sheet(cues), moved)
+    assert [(s.start, s.end) for s in out] == [(0, 90), (90, 240), (240, 480)]
+    assert moved.bar_frame(2) == 120  # 小節の時刻は変わらない
+
+
+def test_drop_hit_past_neighbour_is_ignored():
+    cues = [make_cue(0, "a"), make_cue(2, "b", "cut"), make_cue(4, "c", "cut")]
+    late = rd.Timing(480, BPM, 2.0, 0.0, {2: 9.0})
+    assert [s.start for s in rd.segments(make_sheet(cues), late)] == [0, 120, 240]
+
+
+def test_hits_of_reads_old_curves():
+    assert rd.hits_of({"schema_version": "curves-1"}) == {}
+    assert rd.hits_of({"drop_hits": [{"bar": 3, "sec": 5.5}]}) == {3: 5.5}

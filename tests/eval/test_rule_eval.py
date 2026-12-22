@@ -253,3 +253,11 @@ def test_score_run_reads_frames_and_writes_score(tmp_path, curves, envelope):
     assert path == run / "score.json"
     assert schema_errors(score, "score.schema.json") == []
     assert score["pass"] and score["hard_ok"]
+
+
+def test_cue_switch_frames_follow_moved_starts(envelope):
+    sheet = envelope["cue_sheet"]
+    cues = [cue for sec in sheet["sections"] for cue in sec["cues"]]
+    starts = [100 * k for k in range(len(cues))]
+    expected = [100 * k for k in range(1, len(cues)) if cues[k]["clip"] != cues[k - 1]["clip"]]
+    assert [f for f, _ in R.cue_switch_frames(sheet, None, starts)] == expected
