@@ -29,7 +29,21 @@ import numpy as np
 
 from src.policy.actions import CATEGORIES, TRANSITION_NAMES
 
-EFFECT_TYPES = ("brightness", "zoom", "rgb_shift", "hue_shift", "strobe")
+EFFECT_TYPES = (
+    "brightness",
+    "zoom",
+    "rgb_shift",
+    "hue_shift",
+    "strobe",
+    "mono",
+    "invert",
+    "mirror",
+    "split",
+    "rotate",
+    "pixelate",
+    "feedback",
+)
+"""加工の種類 (schemas/cue_sheet.schema.json の effects[].type と同じ並び)。"""
 LAMBDAS = (0.03, 0.1, 0.3, 1.0, 3.0, 10.0)
 OUTCOME = {"A": 1.0, "B": 0.0, "tie": 0.5}
 

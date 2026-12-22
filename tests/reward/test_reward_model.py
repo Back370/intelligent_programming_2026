@@ -7,6 +7,7 @@ import pytest
 from src.policy.baselines import RandomPolicy, inverted_policy, rule_policy, run_episode
 from src.policy.env import CueSheetEnv
 from src.reward.reward_model import (
+    EFFECT_TYPES,
     FEATURE_NAMES,
     RewardModel,
     clip_table,
@@ -35,10 +36,10 @@ def brief() -> dict:
 
 @pytest.fixture
 def sheets(brief, catalog) -> dict[str, dict]:
-    """ランダム方策 10 案と、ルールベース方策・逆向き方策の案。"""
+    """ランダム方策 20 案 (特徴の数より多くする) と、ルールベース方策・逆向き方策の案。"""
     out = {
         f"random{i}": run_episode(CueSheetEnv(brief, catalog), RandomPolicy(i), i)
-        for i in range(10)
+        for i in range(20)
     }
     out["rule"] = run_episode(CueSheetEnv(brief, catalog), rule_policy)
     out["inverted"] = run_episode(CueSheetEnv(brief, catalog), inverted_policy)
@@ -100,3 +101,22 @@ def test_fit_reads_judge_jsonl_and_cue_json(tmp_path, sheets, catalog):
     r = model["reference_r"]
     assert r[runs[0]] == max(r.values())
     assert np.isfinite(model["w"]).all()
+
+
+def test_effect_types_match_cue_sheet_schema():
+    """加工の種類を足したら、報酬モデルの特徴にも入る。"""
+    schema = json.loads(open("schemas/cue_sheet.schema.json").read())
+    enums = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "type" in node and isinstance(node["type"], dict) and "enum" in node["type"]:
+                enums.append(node["type"]["enum"])
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(schema)
+    assert list(EFFECT_TYPES) in enums
