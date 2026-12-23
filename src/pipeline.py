@@ -7,14 +7,16 @@
 置き場所 (docs/data_model.md §0):
     data/<song_id>/brief.json, curves.json      … 曲ごと
     data/<song_id>/<run_id>/cue.json, frames.json … 実行ごと
+    data/<song_id>/<run_id>/theme.json           … 注文 (--order) があるときだけ
     data/<song_id>/<run_id>/trace/               … 実行の記録 (src/trace.py)
 
 実行の記録: 各段の途中の値と判断の理由を trace/ に残す (あとで人や AI が振り返ってデバッグする
-ため)。run.json が全体のまとめで、段ごとに extract / plan / render.jsonl。--no-trace で切れる。
+ため)。run.json が全体のまとめで、段ごとに order / extract / plan / render.jsonl。
+--no-trace で切れる。
 
 使い方:
-    python -m src.pipeline song.wav [--planner rule] [--model <path>] [--preview] [--no-play]
-        [--no-trace]
+    python -m src.pipeline song.wav [--planner rule] [--model <path>] [--order "海っぽく"]
+        [--preview] [--no-play] [--no-trace]
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from src import trace
 from src.extract.extract_params import extract as extract_params
 from src.policy.plan import write_cue
 from src.render.render import render as render_frames
+from src.theme.order import write_theme
 
 DATA_DIR = Path("data")
 CATALOG_PATH = Path("catalog/clip_catalog.json")
@@ -50,6 +53,11 @@ def make_run_id(now: datetime | None = None) -> str:
     return f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
 
 
+def translate_order(order: str, catalog_path: Path, run_dir: Path) -> Path:
+    """注文の文を LLM で素材のタグに訳し、theme.json (theme-1) を run_dir に書く。担当: A。"""
+    return write_theme(order, catalog_path, run_dir)
+
+
 def extract(audio_path: Path, song_dir: Path) -> tuple[Path, Path]:
     """① brief.json と curves.json を song_dir に書き、2 つのパスを返す。担当: B。"""
     return extract_params(audio_path, song_dir)
@@ -61,13 +69,17 @@ def plan(
     run_dir: Path,
     planner: str,
     model_path: Path | None = None,
+    theme_path: Path | None = None,
 ) -> Path:
     """② cue.json (cue-envelope-2) を run_dir に書き、そのパスを返す。担当: A。
 
     `run_id` は `run_dir.name`、`song_id` は brief.json の値を使う。
     planner=rl のときは学習した方策 (models/<version>/<checkpoint>.zip) を model_path で渡す。
+    注文があるときは theme.json を theme_path で渡す。
     """
-    return write_cue(brief_path, catalog_path, run_dir, planner, model_path=model_path)
+    return write_cue(
+        brief_path, catalog_path, run_dir, planner, model_path=model_path, theme_path=theme_path
+    )
 
 
 def render(cue_path: Path, curves_path: Path, run_dir: Path, audio: Path | None = None) -> Path:
@@ -92,9 +104,11 @@ def run(
     preview: bool = False,
     play_audio: bool = True,
     record: bool = True,
+    order: str | None = None,
 ) -> Path:
     """音声ファイル 1 つを ①→②→③→⑤ に通し、実行ごとの出力の場所 (run_dir) を返す。
 
+    order は利用者の注文の文 (例: 「海っぽく」)。あれば素材をその絵に寄せる。
     preview なら評価用の映像 (preview.mp4) も作る。play_audio が False なら ⑤ を飛ばす。
     record なら run_dir/trace/ に実行の記録を残す。
     """
@@ -110,15 +124,20 @@ def run(
         "planner": planner,
         "model": model_path,
         "catalog": catalog_path,
+        "order": order,
         "preview": preview,
         "play": play_audio,
     }
 
     with trace.recording(run_dir / "trace" if record else None, meta=meta):
+        theme_path = None
+        if order:  # LLM につながらないときに、時間のかかる段より前で止まるよう、最初に訳す
+            with trace.stage("order"):
+                theme_path = translate_order(order, catalog_path, run_dir)
         with trace.stage("extract"):
             brief_path, curves_path = extract(audio_path, song_dir)
         with trace.stage("plan"):
-            cue_path = plan(brief_path, catalog_path, run_dir, planner, model_path)
+            cue_path = plan(brief_path, catalog_path, run_dir, planner, model_path, theme_path)
         with trace.stage("render"):
             frames_path = render(cue_path, curves_path, run_dir, audio_path if preview else None)
         if play_audio:
@@ -134,6 +153,9 @@ def main(argv: list[str] | None = None) -> None:
         "--planner", choices=PLANNERS, default="rule", help="演出の計画を立てる方策"
     )
     parser.add_argument("--model", type=Path, default=None, help="rl のときの学習した方策")
+    parser.add_argument(
+        "--order", default=None, help="絵の注文 (例: 「海っぽく」)。LLM が要る (src/theme/llm.py)"
+    )
     parser.add_argument("--preview", action="store_true", help="評価用の映像 (preview.mp4) も作る")
     parser.add_argument("--no-play", action="store_true", help="⑤ (M5GO での再生) を飛ばす")
     parser.add_argument("--no-trace", action="store_true", help="実行の記録 (trace/) を残さない")
@@ -145,6 +167,7 @@ def main(argv: list[str] | None = None) -> None:
         preview=args.preview,
         play_audio=not args.no_play,
         record=not args.no_trace,
+        order=args.order,
     )
     print(run_dir)
 
