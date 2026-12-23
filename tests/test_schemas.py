@@ -21,6 +21,7 @@ EXAMPLE_TO_SCHEMA = {
     "curves_example.json": "curves.schema.json",
     "clip_catalog_example.json": "clip_catalog.schema.json",
     "frames_example.json": "frame.schema.json",
+    "theme_example.json": "theme.schema.json",
 }
 
 
@@ -274,3 +275,17 @@ def test_frames_rejects_quality_out_of_range(quality):
     doc = load(EXAMPLES / "frames_example.json")
     doc["jpeg_quality"] = quality
     assert not _is_valid("frame.schema.json", doc)
+
+
+def test_theme_allows_hand_written_order_without_translator():
+    # LLM を使わずに手で書いた注文 (translator は null) も受け付ける
+    doc = load(EXAMPLES / "theme_example.json")
+    doc["translator"] = None
+    assert _is_valid("theme.schema.json", doc)
+
+
+@pytest.mark.parametrize("field, value", [("order", ""), ("use", "waves"), ("avoid", ["a", "a"])])
+def test_theme_rejects_bad_fields(field, value):
+    doc = load(EXAMPLES / "theme_example.json")
+    doc[field] = value
+    assert not _is_valid("theme.schema.json", doc)

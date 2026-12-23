@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "theme.schema.json",
+  "title": "theme.json (注文を素材のタグに訳したもの) — theme-1",
+  "description": "注文の文 → ② 方策 (候補を寄せる)。書く人: A (src/theme/order.py。LLM が訳す)。手で書いてもよい。注文がなければこのファイルはない。タグがカタログにあるかはスキーマでは書けないので、読むときに order.py の load_theme で確かめる",
+  "type": "object",
+  "required": ["schema_version", "order", "use", "avoid", "catalog_version", "translator"],
+  "additionalProperties": false,
+  "$defs": {
+    "words": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true}
+  },
+  "properties": {
+    "schema_version": {"const": "theme-1"},
+    "order": {"description": "利用者が書いた注文の文", "type": "string", "minLength": 1},
+    "use": {
+      "description": "注文に合う素材のタグ。このタグが付いた素材を候補に寄せる。空なら寄せない",
+      "$ref": "#/$defs/words"
+    },
+    "avoid": {
+      "description": "注文で断られた素材のタグ。このタグが付いた素材を候補から外す",
+      "$ref": "#/$defs/words"
+    },
+    "catalog_version": {"description": "タグを選んだ素材カタログの版 (例: cat-v1)", "type": "string", "pattern": "^cat-v[0-9]+$"},
+    "translator": {
+      "description": "訳した LLM。手で書いたときは null",
+      "type": ["object", "null"],
+      "required": ["model", "prompt", "image", "dropped"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {"description": "応答したモデルの名前", "type": "string", "minLength": 1},
+        "prompt": {"description": "指示文の版 (src/theme/prompt.py の PROMPT_VERSION)", "type": "string", "pattern": "^order-v[0-9]+$"},
+        "image": {"description": "LLM が注文から思い浮かべた物・色・形 (タグを選んだ理由)", "type": "string"},
+        "dropped": {
+          "description": "LLM が書いたが、カタログにないので捨てた語。足りない素材を探す手がかりになる",
+          "$ref": "#/$defs/words"
+        }
+      }
+    }
+  }
+}

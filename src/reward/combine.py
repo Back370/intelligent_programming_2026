@@ -2,12 +2,14 @@
 
 報酬 = α × ルール評価 + (1 − α) × LLM 評価。門番 (構成・点滅) を通らなければ 0。
 ルール評価は score.json の `total`、LLM 評価は `llm_judge.score` を使う (どちらも 0〜1)。
-α = 1 (ルール評価のみ。比較実験の「強化学習 (ルールのみ)」) なら LLM 評価はなくてよい。
+
+LLM 審査役をやめたので、既定は α = 1 (ルール評価だけ)。LLM 評価はなくてよい。α < 1 は、審査役を
+試したときの記録 (docs/judge_check.md) を計算し直すために残す。
 """
 
 from __future__ import annotations
 
-DEFAULT_ALPHA = 0.7
+DEFAULT_ALPHA = 1.0
 SOURCES = ("real", "proxy")
 
 

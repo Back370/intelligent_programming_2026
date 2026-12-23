@@ -6,7 +6,7 @@ score.json に `reward` を追記して書き戻し、log-3 の 1 行を logs/YY
 
 使い方:
     python -m src.reward.record data/<song_id>/<run_id>/ --phase eval \\
-        [--alpha 0.7] [--source real] [--episode N] [--logs-dir logs]
+        [--alpha 1.0] [--source real] [--episode N] [--logs-dir logs]
 """
 
 from __future__ import annotations
