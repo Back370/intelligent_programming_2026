@@ -65,6 +65,19 @@ def test_example_is_not_flagged(envelope, catalog):
     assert monitor.warnings(monitor.summarize([envelope], catalog)) == []
 
 
+def test_slow_drop_is_flagged(envelope, catalog):
+    """drop を遅い速さで流す案は、小節の割合で数えて指摘する。"""
+    slow = copy.deepcopy(envelope)
+    for sec in slow["cue_sheet"]["sections"]:
+        if sec["label"] == "drop":
+            for cue in sec["cues"]:
+                cue["speed"] = 0.25
+    s = monitor.summarize([slow], catalog)
+    assert s["drop_slow_rate"] == 1.0
+    assert any("drop の小節の 100%" in w for w in monitor.warnings(s))
+    assert monitor.summarize([envelope], catalog)["drop_slow_rate"] <= monitor.SLOW_DROP_WARN
+
+
 def test_lite_gap_counts_suspects():
     pairs = [({"total": 0.5}, {"total": 0.7}), ({"total": 0.6}, {"total": 0.62})]
     g = monitor.lite_gap(pairs)

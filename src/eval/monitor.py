@@ -8,6 +8,7 @@
 数えるもの:
 - 選び方の偏り: 素材・カテゴリ・速さ・効果プリセット・切替方の、選んだ割合とエントロピー
   (0〜1 にそろえる。1 = 選択肢を均等に使う、0 = 1 つしか使わない)
+- 区間に合わない速さ: drop の小節のうち、遅い速さ (0.5 倍以下) で流した割合
 - 繰り返し: 素材を変えない cue の割合、前の cue と同じ組み合わせ (素材・速さ・効果) の割合、
   曲が違っても同じ並び (区間ごとのカテゴリ・効果) になる割合、区間のラベルによらず同じ効果を選ぶか
 - 点数のずれ: score.json (本物) があれば軽量版との差。軽量版でだけ点が高い案は、軽量版の
@@ -38,6 +39,11 @@ SAME_PATTERN_WARN = 0.5
 """曲が違っても同じ並びになる案の割合がこれを超えたら指摘する。"""
 LITE_GAP_WARN = 0.15
 """軽量版が本物よりこれ以上高い案を、軽量版の穴を突いている疑いとして指摘する。"""
+SLOW_SPEED = 0.5
+"""この速さ以下を「遅い」と数える。"""
+SLOW_DROP_WARN = 0.3
+"""drop の小節のうち遅い速さで流した割合がこれを超えたら指摘する。ルール評価は速さそのものを
+見ないので、静かな絵で映像の強さの差をつけて arc を稼ぐ選び方を罰しない (docs/monitor_check.md)。"""
 
 
 def entropy01(counts: Counter, n_options: int) -> float:
@@ -74,6 +80,7 @@ def summarize(envelopes: list[dict], catalog: dict) -> dict:
     clip, cat, speed, preset, trans = Counter(), Counter(), Counter(), Counter(), Counter()
     preset_by_label: dict[str, Counter] = {}
     n_cues = keep = same_prev = 0
+    drop_bars = drop_slow_bars = 0
     patterns = Counter()
     for env in envelopes:
         sheet = env["cue_sheet"]
@@ -92,6 +99,9 @@ def summarize(envelopes: list[dict], catalog: dict) -> dict:
                     keep += kind == "none"
                     same_prev += (cue["clip"], cue["speed"], cue["effect_preset"]) == prev
                 preset_by_label.setdefault(sec["label"], Counter())[cue["effect_preset"]] += 1
+                if sec["label"] == "drop":
+                    drop_bars += cue["n_bars"]
+                    drop_slow_bars += cue["n_bars"] * (cue["speed"] <= SLOW_SPEED)
                 prev = (cue["clip"], cue["speed"], cue["effect_preset"])
     n_follow = max(1, n_cues - len(envelopes))
     repeated = sum(c for c in patterns.values() if c > 1)
@@ -117,6 +127,7 @@ def summarize(envelopes: list[dict], catalog: dict) -> dict:
         "same_as_prev_rate": round(same_prev / n_follow, 3),
         "same_pattern_rate": round(repeated / len(envelopes), 3) if envelopes else 0.0,
         "top_preset_by_label": top_by_label,
+        "drop_slow_rate": round(drop_slow_bars / drop_bars, 3) if drop_bars else None,
     }
 
 
@@ -144,6 +155,12 @@ def warnings(summary: dict) -> list[str]:
     tops = set(summary["top_preset_by_label"].values())
     if len(summary["top_preset_by_label"]) >= 3 and len(tops) == 1:
         out.append(f"区間のラベルによらず、いちばん多い効果が {tops.pop()} です")
+    slow = summary.get("drop_slow_rate")
+    if slow is not None and slow > SLOW_DROP_WARN:
+        out.append(
+            f"drop の小節の {slow * 100:.0f}% を {SLOW_SPEED:g} 倍以下で流しています"
+            "（盛り上がる区間なのに遅い。静かな絵で映像の強さの差をつけている疑い）"
+        )
     gap = summary.get("lite_gap")
     if gap and gap["n_suspect"]:
         out.append(
@@ -225,6 +242,8 @@ def to_markdown(rep: dict) -> str:
         lines += ["", f"## {key}", ""]
         lines += [f"- 効果: {s['share']['preset']}", f"- 速さ: {s['share']['speed']}"]
         lines.append(f"- 区間ごとにいちばん多い効果: {s['top_preset_by_label']}")
+        if s.get("drop_slow_rate") is not None:
+            lines.append(f"- drop を {SLOW_SPEED:g} 倍以下で流した小節: {s['drop_slow_rate']:.2f}")
         if "lite_gap" in s:
             g = s["lite_gap"]
             lines.append(
