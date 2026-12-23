@@ -44,9 +44,16 @@ def test_serve_command_pins_model_and_memory_settings():
     limits = json.loads(_arg(cmd, "--limit-mm-per-prompt"))
     assert limits["image"] == {"count": 100, "width": 320, "height": 240}
     assert limits["audio"]["count"] == 1
-    assert limits["video"]["count"] == 0
+    assert limits["video"] == {"count": 2, "num_frames": 96, "width": 320, "height": 240}
     assert "--enforce-eager" not in cmd
     assert "--enforce-eager" in serve_command(Settings(enforce_eager=True))
+
+
+def test_serve_command_caps_frame_pixels():
+    cmd = serve_command(Settings())
+    assert json.loads(_arg(cmd, "--mm-processor-kwargs")) == {"max_pixels": 320 * 240}
+    # 問い合わせごとに前処理を変えさせない
+    assert "--trust-request-mm-kwargs" not in cmd
 
 
 def test_served_model_name_is_the_quantized_repo():
