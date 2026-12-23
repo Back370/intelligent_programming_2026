@@ -11,7 +11,7 @@ TS = datetime(2026, 12, 14, 15, 30, 12, tzinfo=JST)
 
 
 def test_record_is_valid_log(cue, score):
-    record = make_log_record(cue, with_reward(score), "rollout", episode=10342, ts=TS)
+    record = make_log_record(cue, with_reward(score, alpha=0.7), "rollout", episode=10342, ts=TS)
 
     assert schema_errors(record, "log.schema.json") == []
     assert record["ts"] == "2026-12-14T15:30:12+09:00"
