@@ -50,7 +50,7 @@ python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --p
 python -m src.human.server data/human/<session>/  # 人の比較評価をブラウザでやる (準備は src.human.review prepare、testing.md §5.1)
 ```
 
-LLM に映像を審査させる仕組み (`src/judge/`) は、2026-12-23 にやめた。動かし方と試した結果は、記録として [`docs/judge_server.md`](docs/judge_server.md) と [`docs/judge_check.md`](docs/judge_check.md) に残してある。
+LLM に映像を審査させる仕組み (`src/judge/`) は、2026-12-23 にやめた。試した結果とやめた理由は [`docs/judge_check.md`](docs/judge_check.md) に残してある。
 
 ## Git に入れないファイルの置き場所
 
@@ -62,4 +62,3 @@ LLM に映像を審査させる仕組み (`src/judge/`) は、2026-12-23 にや�
 | `logs/YYYYMMDD.jsonl` | 学習ログ (log-3) |
 | `models/` | 学習済みの方策 |
 | `.env` | 注文を訳す LLM のつなぎ先 (`ORDER_LLM_URL`・`ORDER_LLM_MODEL`・`ORDER_LLM_API_KEY`)。手元の Ollama をそのまま使うなら要らない。自動では読まないので、`set -a; source .env; set +a` で環境変数に入れる |
-| Modal の Volume / Docker の Volume | やめた LLM 審査役の重み (約 28GB) とコンパイル結果。もう使わない (`docs/judge_server.md` §2) |
