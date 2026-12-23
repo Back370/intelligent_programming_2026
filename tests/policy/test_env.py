@@ -184,6 +184,71 @@ def test_pick_candidates_also_matches_density_and_brightness():
     assert [c["id"] for c in pick_candidates(section, clips)][0] == "calm"
 
 
+def _theme(use=(), avoid=()):
+    return {"order": "注文", "use": list(use), "avoid": list(avoid)}
+
+
+def test_theme_without_matching_clip_keeps_candidates():
+    section = make_section("s0", "drop", 0, 7, 0.9)
+
+    assert pick_candidates(section, CLIPS, theme=_theme(["waves"])) == pick_candidates(
+        section, CLIPS
+    )
+
+
+def test_theme_puts_matching_clips_first_without_category_limit():
+    """注文のタグが付いた素材は候補の頭に来て、同じカテゴリ 2 本までの制限も受けない。"""
+    extra = [{**CLIPS[0], "id": f"kaleido_{i}", "motion": 0.5} for i in range(3)]
+    clips = CLIPS + extra
+    section = make_section("s0", "verse", 0, 7, 0.5)
+
+    picked = [
+        c["category"] for c in pick_candidates(section, clips, theme=_theme(["kaleidoscope"]))
+    ]
+
+    assert picked[:5] == ["kaleidoscope"] * 5
+    assert [c["category"] for c in pick_candidates(section, clips)].count("kaleidoscope") == 2
+
+
+def test_theme_bonus_does_not_override_large_mismatch():
+    """寄せる強さには限りがあり、静かな区間では、注文の激しい素材より曲に合う素材が先に来る。"""
+    section = make_section("s0", "intro", 0, 7, 0.1)
+
+    picked = pick_candidates(section, CLIPS, theme=_theme(["laser"]))
+
+    assert picked[0] == pick_candidates(section, CLIPS)[0]
+    assert picked[0]["category"] != "laser"
+
+
+def test_theme_avoid_removes_clips_unless_nothing_else_is_left():
+    section = make_section("s0", "drop", 0, 7, 0.9)
+    theme = _theme(use=["laser", "strobe"], avoid=["laser"])
+
+    picked = [c["category"] for c in pick_candidates(section, CLIPS, theme=theme)]
+
+    assert "laser" not in picked and "strobe" in picked
+    assert len(pick_candidates(section, CLIPS[6:9], theme=theme)) == 3
+
+
+def test_theme_avoid_comes_after_category_limit():
+    """同じカテゴリの素材が 2 本を超えて余っているなら、断られた素材よりそちらを先に使う。"""
+    kaleido = [{**CLIPS[0], "id": f"kaleido_{i}"} for i in range(4)]
+    section = make_section("s0", "drop", 0, 7, 0.9)
+
+    picked = pick_candidates(section, kaleido + CLIPS[6:8], k=4, theme=_theme(avoid=["laser"]))
+
+    assert {c["category"] for c in picked} == {"kaleidoscope"}
+
+
+def test_env_with_theme_keeps_observation_shape_and_writes_order(brief, catalog):
+    env = CueSheetEnv(brief, catalog, theme=_theme(["glitch"]))
+
+    obs, _ = env.reset(seed=0)
+
+    assert obs.shape == env.observation_space.shape and env.observation_space.contains(obs)
+    assert env.cue_sheet()["concept"].startswith("注文「注文」。intro：")
+
+
 def test_brightness_ranks_spread_from_zero_to_one():
     ranks = brightness_ranks(CLIPS)
 
