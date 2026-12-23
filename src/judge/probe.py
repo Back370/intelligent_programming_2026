@@ -30,6 +30,7 @@ import json
 import math
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -87,7 +88,33 @@ VERDICT_SCHEMA_V2 = {
 """理由を先に書かせる (構造化出力では、項目の順に書く)。"""
 
 
-class V2Client(OpenAICompatClient):
+class UsageMixin:
+    """問い合わせごとのトークン数と時間を usage_log に足す (費用の見積もり用)。"""
+
+    usage_log: list[dict] | None = None
+
+    def _post(self, body: dict) -> dict:
+        t0 = time.monotonic()
+        response = super()._post(body)  # type: ignore[misc]
+        if self.usage_log is not None:
+            u = response.get("usage") or {}
+            self.usage_log.append(
+                {
+                    "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "sec": round(time.monotonic() - t0, 2),
+                    "prompt_tokens": u.get("prompt_tokens"),
+                    "completion_tokens": u.get("completion_tokens"),
+                    "request_mb": round(len(json.dumps(body)) / 1e6, 2),
+                }
+            )
+        return response
+
+
+class V1Client(UsageMixin, OpenAICompatClient):
+    """聞き方 v1 (judge.py と同じ) で聞く審査役。"""
+
+
+class V2Client(UsageMixin, OpenAICompatClient):
     """聞き方 v2 のプロンプトと答えの形で聞く審査役。"""
 
     def request_body(self, content: list[dict]) -> dict:
@@ -255,7 +282,7 @@ def judge_v1(client: JudgeClient, pair: dict, cache_dir: Path) -> dict:
     return {"score_a": POINTS[window["winner"]], "every_sec": every, "windows": [window]}
 
 
-METHODS = {"v1": (OpenAICompatClient, judge_v1), "v2": (V2Client, judge_v2)}
+METHODS = {"v1": (V1Client, judge_v1), "v2": (V2Client, judge_v2)}
 
 
 # ── 集計 ─────────────────────────────────────────────────
@@ -318,16 +345,30 @@ def plan_inverted(brief_path: Path, run_dir: Path, catalog_path: Path) -> Path:
     return path
 
 
-def run(method: str, pairs: list[dict], out: Path, client: JudgeClient, cache_dir: Path) -> list:
+def run(
+    method: str,
+    pairs: list[dict],
+    out: Path,
+    client: JudgeClient,
+    cache_dir: Path,
+    usage: Path | None = None,
+) -> list:
     judge = METHODS[method][1]
     results = []
     with out.open("a", encoding="utf-8") as f:
         for pair in pairs:
+            if usage is not None:
+                client.usage_log = []  # type: ignore[attr-defined]
             result = {**pair, "method": method, **judge(client, pair, cache_dir)}
             f.write(json.dumps(result, ensure_ascii=False) + "\n")
             f.flush()
             results.append(result)
             print(pair.get("kind", ""), pair["song_dir"], result["score_a"], flush=True)
+            if usage is not None:
+                with usage.open("a", encoding="utf-8") as u:
+                    for row in client.usage_log:  # type: ignore[attr-defined]
+                        meta = {"method": method, "kind": pair.get("kind", "")}
+                        u.write(json.dumps({**meta, **row}) + "\n")
     return results
 
 
@@ -344,6 +385,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("out", type=Path)
     p.add_argument("--base-url", required=True)
     p.add_argument("--model", required=True)
+    p.add_argument("--usage", type=Path, help="問い合わせごとのトークン数と時間を書く JSONL")
     p.add_argument("--cache-dir", type=Path, default=Path("data/judge_audio"))
     p = sub.add_parser("summary", help="結果の JSONL を集計する")
     p.add_argument("out", type=Path)
@@ -355,7 +397,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "run":
         pairs = json.loads(args.pairs.read_text(encoding="utf-8"))
         client = METHODS[args.method][0](args.base_url, args.model)
-        run(args.method, pairs, args.out, client, args.cache_dir)
+        run(args.method, pairs, args.out, client, args.cache_dir, args.usage)
     results = [json.loads(line) for line in args.out.read_text(encoding="utf-8").splitlines()]
     json.dump(summarize(results), sys.stdout, ensure_ascii=False, indent=2)
     print()

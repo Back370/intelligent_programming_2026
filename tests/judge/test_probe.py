@@ -172,3 +172,18 @@ def test_plan_inverted_writes_valid_cue(tmp_path):
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     assert doc["planner"] == "rule" and doc["policy"]["algo"] == "inverted"
     assert validate_cue_document(doc, brief=brief, catalog=catalog) == []
+
+
+def test_usage_log_records_tokens_per_request(monkeypatch):
+    def fake_post(self, body):
+        return {"usage": {"prompt_tokens": 5300, "completion_tokens": 50}}
+
+    monkeypatch.setattr(probe.OpenAICompatClient, "_post", fake_post)
+    client = probe.V2Client("http://x/v1", "m")
+    client.usage_log = []
+
+    client._post({"messages": []})
+
+    (row,) = client.usage_log
+    assert row["prompt_tokens"] == 5300 and row["completion_tokens"] == 50
+    assert set(row) == {"at", "sec", "prompt_tokens", "completion_tokens", "request_mb"}
