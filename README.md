@@ -50,7 +50,7 @@ python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --p
 python -m src.human.server data/human/<session>/  # 人の比較評価をブラウザでやる (準備は src.human.review prepare、testing.md §5.1)
 ```
 
-LLM に映像を審査させる仕組み (`src/judge/`) は、2026-12-23 にやめた。試した結果とやめた理由は [`docs/judge_check.md`](docs/judge_check.md) に残してある。
+LLM に映像を審査させる仕組みは、2026-12-23 にやめて、コードも消した。試した結果とやめた理由は [`docs/judge_check.md`](docs/judge_check.md) に残してある。
 
 ## Git に入れないファイルの置き場所
 

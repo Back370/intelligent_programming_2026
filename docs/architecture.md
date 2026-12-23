@@ -197,7 +197,7 @@ LLM の仕事は、**利用者の注文の言葉を、素材カタログのタ�
 
 一方、言葉をタグに訳す仕事は、文字だけで済み、答えが正しいかを人がすぐ確かめられる。
 
-もとの設計は [`judge_design.md`](judge_design.md) に移した。`src/judge/` には、#19 で入れた比較のコードだけが残っている (もう使わない)。そのあとに試した聞き方・サーバー・報酬モデルのコードは取り込まず、close した PR (#24・#25・#32・#33) に残してある。`src/judge/` のコメントにある「architecture.md §5.1〜5.3」は、`judge_design.md` の同じ番号の節を指す。
+もとの設計は [`judge_design.md`](judge_design.md) に移した。比較のコード (`src/judge/`、#19) は 2026-12-24 に消した。そのあとに試した聞き方・サーバー・報酬モデルのコードは取り込まず、PR を close した (#24・#25・#32・#33)。コードはすべて、#33 のブランチ `feat/a/judge/debias` で見られる。スキーマの説明とテストのコメントに残る「architecture.md §5.1」「§5.2」は、`judge_design.md` の同じ番号の節を指す。
 
 ---
 
@@ -352,7 +352,6 @@ M5-04 で測定結果をもとに選び、この表に結果を書く。
 │   ├── extract/                  # ① extract_params.py (🅱、既存)
 │   ├── policy/                   # ② actions.py / env.py / baselines.py / plan.py / train_ppo.py / validate_cue.py (🅰)
 │   ├── theme/                    # 注文を素材のタグに訳す LLM と、精度の測定 (🅰)
-│   ├── judge/                    # LLM 審査役の比較のコード (やめた。もう使わない) (🅰)
 │   ├── reward/                   # 報酬・ログ (🅰)
 │   ├── render/                   # ③ 合成・加工・JPEG 化 (🅱)
 │   ├── eval/                     # ④ rule_eval.py (既存) / rule_eval_lite.py (🅱)
