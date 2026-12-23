@@ -1,5 +1,6 @@
 import base64
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -187,3 +188,67 @@ def test_usage_log_records_tokens_per_request(monkeypatch):
     (row,) = client.usage_log
     assert row["prompt_tokens"] == 5300 and row["completion_tokens"] == 50
     assert set(row) == {"at", "sec", "prompt_tokens", "completion_tokens", "request_mb"}
+
+
+class FakeV3:
+    """動画を 2 本受け取り、better の案の動画を選ぶ偽の審査役。"""
+
+    model = "fake"
+
+    def __init__(self, better=RUN_A):
+        self.better = better
+        self.contents = []
+
+    def ask(self, content):
+        self.contents.append(content)
+        videos = [p for p in content if p["type"] == "video_url"]
+        shown_a = base64.b64decode(videos[0]["video_url"]["url"].split(",", 1)[1]).decode()
+        return json.dumps({"reason": "理由", "winner": "A" if shown_a == self.better else "B"})
+
+
+def test_judge_v3_passes_a_and_b_as_videos(pair, tmp_path, monkeypatch):
+    def fake_video(run_dir, doc, start, end):
+        path = run_dir / f"{start:.0f}.mp4"
+        path.write_bytes(run_dir.name.encode())
+        return path
+
+    monkeypatch.setattr(probe, "video_window", fake_video)
+    client = FakeV3(better=RUN_B)
+
+    result = probe.judge_v3(client, pair, tmp_path / "cache")
+
+    first = client.contents[0]
+    assert [p["type"] for p in first].count("video_url") == 2
+    assert first[0]["type"] == "text" and first[1]["type"] == "input_audio"
+    assert first[1 + 2]["text"].startswith("A の映像")
+    assert first[-1]["text"] == probe.QUESTION_V2
+    # 順番を入れ替えても B を選ぶので、a から見て負け
+    assert len(result["windows"]) == 2 and result["score_a"] == 0.0
+
+
+def test_v3_client_uses_video_prompt():
+    body = probe.V3Client("http://x/v1", "m").request_body([])
+    assert body["messages"][0]["content"] == probe.SYSTEM_PROMPT_V3
+    assert body["response_format"]["json_schema"]["schema"] == probe.VERDICT_SCHEMA_V2
+
+
+@pytest.mark.slow
+def test_video_window_encodes_window_at_video_fps(tmp_path):
+    """ffmpeg で作る (CI では動かさない)。"""
+    Image = pytest.importorskip("PIL.Image")
+
+    run = tmp_path / "run"
+    (run / "frames").mkdir(parents=True)
+    for i in range(90):  # 30fps で 3 秒
+        Image.new("RGB", (32, 24), (i, 0, 0)).save(run / "frames" / f"{i:06d}.jpg")
+    doc = {"fps": 30, "frames": [{"file": f"frames/{i:06d}.jpg"} for i in range(90)]}
+
+    # 終わりのコマより手前で切る (後ろのコマまで入れてしまわない)
+    out = probe.video_window(run, doc, 1.0, 2.0)
+
+    probe_out = subprocess.run(
+        ["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames",
+         "-of", "csv=p=0", str(out)],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    assert int(probe_out.stdout.strip()) == probe.VIDEO_FPS

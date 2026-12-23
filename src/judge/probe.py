@@ -9,6 +9,9 @@
 - v2: 曲を約 WINDOW_SEC 秒ずつに切って聞く。1 秒ぶんを 0.25 秒おき 4 コマの 2×2 の 1 枚にし
   (1 秒 1 コマの静止画では素材の動きの大きさが見えないため)、同じ時刻の A と B を交互に並べる。
   その範囲の区間の種類とエネルギーを文字で添え、理由を先に書かせてから winner を答えさせる
+- v3: v2 と同じく約 WINDOW_SEC 秒ずつ聞くが、A と B の映像を静止画でなく動画 (音なし、
+  1 秒 VIDEO_FPS コマ) のまま 1 本ずつ渡す。動きの大きさと速さをモデルが直接見られる。
+  サーバーの `--limit-mm-per-prompt` で video を 2 本まで許す必要がある (launch.py)
 
 どちらも順番を入れ替えて 2 回聞き、割れたら引き分けにする (judge.py と同じ)。
 
@@ -26,6 +29,7 @@ pairs.json は [{"song_dir": "data/<song_id>", "a": "<run_id>", "b": "<run_id>",
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
 import subprocess
@@ -45,6 +49,9 @@ from src.judge.client import (
 from src.judge.judge import _agree, _swap, ask_verdict, build_content
 
 WINDOW_SEC = 30.0
+VIDEO_FPS = 3
+"""v3 で渡す動画の 1 秒あたりのコマ数。320×240 で 30 秒の動画 2 本と音声を渡すと、1 回の
+問い合わせは約 5,300 トークン (v2 とほぼ同じ)。"""
 GRID = (2, 2)
 GRID_SIZE = (320, 240)
 MAX_IMAGES = 380
@@ -86,6 +93,23 @@ VERDICT_SCHEMA_V2 = {
     "properties": {"reason": {"type": "string"}, "winner": {"enum": ["A", "B", "tie"]}},
 }
 """理由を先に書かせる (構造化出力では、項目の順に書く)。"""
+
+SYSTEM_PROMPT_V3 = """\
+あなたは音楽ライブの VJ 映像の審査員です。同じ曲の同じ部分に合わせて作った 2 つの映像 (A と B) を\
+見比べ、どちらがその部分の音楽に合っているかを判定します。
+
+- 最初に曲のその部分の音声を渡します。曲調・激しさ・盛り上がりをよく聴いてください。
+- 次に A の映像、B の映像を 1 本ずつ動画で渡します。どちらも音はなく、音声と同じ時刻から\
+始まる同じ長さの映像です。音声に合わせて流れていると思って見てください。
+- 判定の観点: 激しい部分では速く強く動く映像、静かな部分ではゆっくり落ち着いた映像が合います。\
+拍や音の強弱に合わせて映像が変わっているか、音楽の盛り上がりの変化に映像の動きと強さが\
+付いていっているかも見てください。
+- A と B のどちらを先に見せたかで判定を変えないでください。本当に差がないときだけ "tie" にします。
+
+答えは次の JSON だけを書いてください。先に理由を書き、そのあとで判定を書きます。
+{"reason": "A と B の映像の動きと強さが、音楽とどう合っているか (日本語で 3 文以内)",
+ "winner": "A" | "B" | "tie"}
+"""
 
 
 class UsageMixin:
@@ -130,6 +154,15 @@ class V2Client(UsageMixin, OpenAICompatClient):
                 "json_schema": {"name": "verdict", "schema": VERDICT_SCHEMA_V2, "strict": True},
             },
         }
+
+
+class V3Client(V2Client):
+    """聞き方 v3 のプロンプトで聞く審査役 (答えの形は v2 と同じ)。"""
+
+    def request_body(self, content: list[dict]) -> dict:
+        body = super().request_body(content)
+        body["messages"][0]["content"] = SYSTEM_PROMPT_V3
+        return body
 
 
 def ask_v2(client: JudgeClient, content: list[dict], retries: int = 2) -> dict:
@@ -189,6 +222,38 @@ def grid_image(run_dir: Path, frames_doc: dict, sec: int) -> Path:
     return out
 
 
+def video_window(run_dir: Path, frames_doc: dict, start: float, end: float) -> Path:
+    """start〜end 秒の JPEG を、1 秒 VIDEO_FPS コマの音なしの mp4 にする。
+
+    置き場所は run_dir/judge_videos/。
+    """
+    out = run_dir / "judge_videos" / f"{start:.1f}-{end:.1f}.mp4"
+    if out.exists():
+        return out
+    out.parent.mkdir(exist_ok=True)
+    fps = frames_doc["fps"]
+    first = int(round(start * fps))
+    n = min(int(round((end - start) * fps)), len(frames_doc["frames"]) - first)
+    # -frames:v は fps フィルタを通した後のコマ数を数えるので、VIDEO_FPS で数え直す
+    # (元の fps のコマ数を渡すと、範囲の何倍も長い動画になる)
+    n_out = max(1, int(round(n * VIDEO_FPS / fps)))
+    cmd = [
+        "ffmpeg", "-v", "error", "-y",
+        "-start_number", str(first), "-framerate", str(fps),
+        "-i", str(run_dir / "frames" / "%06d.jpg"), "-frames:v", str(n_out),
+        "-vf", f"fps={VIDEO_FPS}", "-an",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23",
+        str(out),
+    ]  # fmt: skip
+    subprocess.run(cmd, check=True)
+    return out
+
+
+def video_part(path: Path) -> dict:
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    return {"type": "video_url", "video_url": {"url": f"data:video/mp4;base64,{data}"}}
+
+
 def windows(duration: float, size: float = WINDOW_SEC) -> list[tuple[float, float]]:
     """曲を size 秒くらいずつの等しい長さに切る。"""
     n = max(1, round(duration / size))
@@ -230,8 +295,25 @@ def v2_content(
     return content
 
 
-def judge_v2(client: JudgeClient, pair: dict, cache_dir: Path) -> dict:
-    """範囲ごとに順番を入れ替えて 2 回聞く。
+def v3_content(
+    song_dir: Path, wav: Path, a: str, b: str, start: float, end: float, cache_dir: Path
+) -> list[dict]:
+    brief = json.loads((song_dir / "brief.json").read_text(encoding="utf-8"))
+    content = [
+        text_part(f"曲の {start:.0f}〜{end:.0f} 秒の部分の音声です。"),
+        audio_part(audio_window(wav, start, end, cache_dir)),
+        text_part(window_text(brief, start, end)),
+    ]
+    for name, run in (("A", a), ("B", b)):
+        doc = json.loads((song_dir / run / "frames.json").read_text())
+        content.append(text_part(f"{name} の映像 (音なし、上の音声と同じ時刻):"))
+        content.append(video_part(video_window(song_dir / run, doc, start, end)))
+    content.append(text_part(QUESTION_V2))
+    return content
+
+
+def judge_windows(client: JudgeClient, pair: dict, cache_dir: Path, make_content) -> dict:
+    """範囲ごとに順番を入れ替えて 2 回聞く (v2・v3)。
 
     score_a は、範囲ごとの a の勝ち点 (勝ち 1・引き分け 0.5・負け 0) の平均。
     """
@@ -241,10 +323,10 @@ def judge_v2(client: JudgeClient, pair: dict, cache_dir: Path) -> dict:
     results = []
     for start, end in windows(brief["duration_sec"]):
         first = ask_v2(
-            client, v2_content(song_dir, wav, pair["a"], pair["b"], start, end, cache_dir)
+            client, make_content(song_dir, wav, pair["a"], pair["b"], start, end, cache_dir)
         )
         second = ask_v2(
-            client, v2_content(song_dir, wav, pair["b"], pair["a"], start, end, cache_dir)
+            client, make_content(song_dir, wav, pair["b"], pair["a"], start, end, cache_dir)
         )
         second_w = _swap({**second, "criteria": {}})["winner"]
         results.append(
@@ -282,7 +364,19 @@ def judge_v1(client: JudgeClient, pair: dict, cache_dir: Path) -> dict:
     return {"score_a": POINTS[window["winner"]], "every_sec": every, "windows": [window]}
 
 
-METHODS = {"v1": (V1Client, judge_v1), "v2": (V2Client, judge_v2)}
+def judge_v2(client: JudgeClient, pair: dict, cache_dir: Path) -> dict:
+    return judge_windows(client, pair, cache_dir, v2_content)
+
+
+def judge_v3(client: JudgeClient, pair: dict, cache_dir: Path) -> dict:
+    return judge_windows(client, pair, cache_dir, v3_content)
+
+
+METHODS = {
+    "v1": (V1Client, judge_v1),
+    "v2": (V2Client, judge_v2),
+    "v3": (V3Client, judge_v3),
+}
 
 
 # ── 集計 ─────────────────────────────────────────────────
