@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "curves.schema.json",
-  "title": "フレームごとの音の値 — curves-1",
+  "title": "フレームごとの音の値 — curves-2",
   "description": "① 抽出 → ③ レンダラ・④ ルール評価。書く人: B (src/extract/extract_params.py)。値はすべて 30fps のフレームごとの配列で、長さはすべて n_frames = ceil(duration_sec × fps)。長さがそろっているかはスキーマでは書けないので extract_params.py で確かめる。docs/data_model.md §2",
   "type": "object",
   "required": [
@@ -38,7 +38,10 @@
     }
   },
   "properties": {
-    "schema_version": {"const": "curves-1"},
+    "schema_version": {
+      "description": "curves-1 は drop_hits がない前の版。そのまま読める",
+      "enum": ["curves-1", "curves-2"]
+    },
     "song_id": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
     "fps": {"const": 30},
     "duration_sec": {"type": "number", "exclusiveMinimum": 0},
@@ -47,6 +50,19 @@
       "description": "0 番の小節の頭の時刻 (秒、0 以上 bar_sec 未満)。小節 b (b ≥ 1) は bar_offset_sec + b × bar_sec から始まる。それより前 (弱起や無音) は 0 番の小節に含める。キューシートは小節番号しか持たないので、③ レンダラ・④ ルール評価が小節の時刻を求めるのに使う",
       "type": "number",
       "minimum": 0
+    },
+    "drop_hits": {
+      "description": "drop の区間で、低音が入る時刻が小節の頭とずれているもの。bar は区間の始まりの小節番号、sec は低音が入る時刻 (秒)。③ レンダラ・④ ルール評価は、この小節から始まる cue の切替を sec に合わせる。小節の時刻そのものは変えない",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["bar", "sec"],
+        "additionalProperties": false,
+        "properties": {
+          "bar": {"type": "integer", "minimum": 1},
+          "sec": {"type": "number", "minimum": 0}
+        }
+      }
     },
     "beats": {"$ref": "#/$defs/flags"},
     "downbeats": {"$ref": "#/$defs/flags"},

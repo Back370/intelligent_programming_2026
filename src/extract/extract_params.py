@@ -32,6 +32,7 @@ import numpy as np
 
 from src import trace
 from src.extract.check import brief_errors, curves_errors, song_errors
+from src.extract.drop_hit import drop_hits
 
 ANALYZER = {"method": "librosa", "version": "extract_params-1.0"}
 SR = 22050
@@ -516,7 +517,7 @@ def analyze(y: np.ndarray, song_id: str, sr: int = SR) -> tuple[dict, dict]:
     }
     n = len(raw["rms"])
     curves: dict = {
-        "schema_version": "curves-1",
+        "schema_version": "curves-2",
         "song_id": song_id,
         "fps": FPS,
         "duration_sec": duration,
@@ -524,7 +525,9 @@ def analyze(y: np.ndarray, song_id: str, sr: int = SR) -> tuple[dict, dict]:
         "bar_offset_sec": offset,
         "beats": [int(v) for v in raw["beats"]],
         "downbeats": [int(v) for v in raw["downbeats"]],
+        "drop_hits": drop_hits(y, sr, brief["sections"], grid.beat_sec),
     }
+    trace.record("drop_hits", hits=curves["drop_hits"])
     for key in ("kick", "snare", "hihat", "low", "mid", "high", "rms", "centroid", "onset"):
         curves[key] = round3(normalize(raw[key]))
     curves["beat_phase"] = [float(v) for v in raw["beat_phase"]]
