@@ -28,6 +28,7 @@ from collections import Counter
 from pathlib import Path
 
 from src.policy.actions import CATEGORIES, PRESET_NAMES, SPEEDS, TRANSITION_NAMES
+from src.reward.slow_drop import SLOW_SPEED, slow_drop_rate
 
 TOP_SHARE_WARN = 0.6
 """1 つの選択肢がこの割合を超えたら偏りとして指摘する (速さ・効果・切替方・カテゴリ)。"""
@@ -39,8 +40,6 @@ SAME_PATTERN_WARN = 0.5
 """曲が違っても同じ並びになる案の割合がこれを超えたら指摘する。"""
 LITE_GAP_WARN = 0.15
 """軽量版が本物よりこれ以上高い案を、軽量版の穴を突いている疑いとして指摘する。"""
-SLOW_SPEED = 0.5
-"""この速さ以下を「遅い」と数える。"""
 SLOW_DROP_WARN = 0.3
 """drop の小節のうち遅い速さで流した割合がこれを超えたら指摘する。ルール評価は速さそのものを
 見ないので、静かな絵で映像の強さの差をつけて arc を稼ぐ選び方を罰しない (docs/monitor_check.md)。"""
@@ -80,7 +79,6 @@ def summarize(envelopes: list[dict], catalog: dict) -> dict:
     clip, cat, speed, preset, trans = Counter(), Counter(), Counter(), Counter(), Counter()
     preset_by_label: dict[str, Counter] = {}
     n_cues = keep = same_prev = 0
-    drop_bars = drop_slow_bars = 0
     patterns = Counter()
     for env in envelopes:
         sheet = env["cue_sheet"]
@@ -99,11 +97,9 @@ def summarize(envelopes: list[dict], catalog: dict) -> dict:
                     keep += kind == "none"
                     same_prev += (cue["clip"], cue["speed"], cue["effect_preset"]) == prev
                 preset_by_label.setdefault(sec["label"], Counter())[cue["effect_preset"]] += 1
-                if sec["label"] == "drop":
-                    drop_bars += cue["n_bars"]
-                    drop_slow_bars += cue["n_bars"] * (cue["speed"] <= SLOW_SPEED)
                 prev = (cue["clip"], cue["speed"], cue["effect_preset"])
     n_follow = max(1, n_cues - len(envelopes))
+    slow = slow_drop_rate(env["cue_sheet"] for env in envelopes)
     repeated = sum(c for c in patterns.values() if c > 1)
     top_by_label = {lab: c.most_common(1)[0][0] for lab, c in sorted(preset_by_label.items())}
     return {
@@ -127,7 +123,7 @@ def summarize(envelopes: list[dict], catalog: dict) -> dict:
         "same_as_prev_rate": round(same_prev / n_follow, 3),
         "same_pattern_rate": round(repeated / len(envelopes), 3) if envelopes else 0.0,
         "top_preset_by_label": top_by_label,
-        "drop_slow_rate": round(drop_slow_bars / drop_bars, 3) if drop_bars else None,
+        "drop_slow_rate": None if slow is None else round(slow, 3),
     }
 
 
