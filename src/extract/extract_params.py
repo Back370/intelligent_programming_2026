@@ -55,6 +55,8 @@ INTRO_OUTRO_ENERGY = 0.6
 TREND_DELTA = 0.15
 """区間の頭から終わりまでのエネルギーの変化がこれを超えたら rising / falling。"""
 MIN_SECTION_BARS = 4
+SILENT_RMS = 0.05
+"""小節の rms (曲の中で 0〜1 にそろえた値) の平均がこれ未満なら、無音の小節とみなす。"""
 OFFSET_SNAP_SEC = 0.05
 """小節の頭が曲の頭よりこれ以内だけ前なら、0 番の小節は曲の頭から始まるとみなす。"""
 
@@ -198,6 +200,23 @@ def pick_boundaries(novelty: np.ndarray, phrase_phase: int, min_len: int) -> lis
         picked=sorted(picked),
     )
     return sorted(picked)
+
+
+def split_silent_tail(
+    spans: list[tuple[int, int]], labels: list[str], bar_rms: np.ndarray
+) -> tuple[list[tuple[int, int]], list[str]]:
+    """最後の区間が outro でなく、曲の終わりに無音の小節があれば、そこを outro の区間に分ける。
+
+    曲の終わりの数小節は無音のことが多い。最後の区間が drop のまま終わると、無音の小節にも
+    drop の映像が流れる (docs/retrain_check.md §7)。無音の小節が最後の区間の全部なら分けない。
+    """
+    a, b = spans[-1]
+    k = 0
+    while k < b - a and bar_rms[b - 1 - k] < SILENT_RMS:
+        k += 1
+    if labels[-1] == "outro" or k == 0 or k == b - a:
+        return spans, labels
+    return [*spans[:-1], (a, b - k), (b - k, b)], [*labels, "outro"]
 
 
 # ── 音の解析 (librosa を使う) ──────────────────────────────────────
@@ -423,7 +442,14 @@ def make_sections(
     energies = [float(energy_bar[a:b].mean()) for a, b in spans]
     trends = [trend_of(energy_bar[a:b]) for a, b in spans]
     labels = label_sections(energies, trends)
-    reasons = trace.take_notes().get("label_reasons", [None] * len(labels))
+    spans, labels = split_silent_tail(spans, labels, feats["rms"])
+    notes = trace.take_notes()
+    reasons = notes.get("label_reasons", [None] * len(labels))
+    if len(spans) > len(energies):
+        energies = [float(energy_bar[a:b].mean()) for a, b in spans]
+        trends = [trend_of(energy_bar[a:b]) for a, b in spans]
+        tail = spans[-1][1] - spans[-1][0]
+        reasons = [*reasons, f"曲の終わりの無音の小節 ({tail} 小節、rms < {SILENT_RMS})"]
     sections = []
     for i, ((a, b), label) in enumerate(zip(spans, labels, strict=True)):
         sections.append(
