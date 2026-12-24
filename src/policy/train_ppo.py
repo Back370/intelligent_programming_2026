@@ -11,6 +11,8 @@
   (src/policy/env.py)。--no-shaping で、エピソードの終わりの報酬だけにする
 - drop を遅く流すことへの減点: --slow-drop-weight で重みを変える (0 なら減点しない。
   src/reward/slow_drop.py)
+- drop の強い小節ほど速く流すことへの加点: --fast-peak-weight で重みを変える (0 なら加点しない。
+  src/reward/fast_peak.py)
 - 進み具合: n_steps (2048) ステップごとに、直近 100 エピソードの報酬の平均を表示する
   (エピソードの終わりの報酬。整形の分は含めない)
 - 学習の記録: 学習 1 回ごとに logs/train/<YYYYMMDD-HHMMSS-乱数>-<version>/ を作り、次の 3 つを残す
@@ -28,7 +30,7 @@
     python -m src.policy.train_ppo data/ [--catalog catalog/clip_catalog.json] [--steps 200000]
         [--version ppo-v1] [--songs <song_id> ...] [--seed 0] [--save-every 50000]
         [--log-every 100] [--real-check-every 2000] [--real-check-n 20] [--no-shaping]
-        [--slow-drop-weight 0.15]
+        [--slow-drop-weight 0.15] [--fast-peak-weight 0.1]
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from src.policy.ppo import (
     new_model,
     policy_info,
 )
+from src.reward.fast_peak import FAST_PEAK_WEIGHT
 from src.reward.log import LOGS_DIR, append_log, make_log_record
 from src.reward.proxy import ProxyReward
 from src.reward.slow_drop import SLOW_DROP_WEIGHT
@@ -192,6 +195,7 @@ class TrainCallback(BaseCallback):
             self.episodes,
             self.logs_dir,
             slow_drop_weight=self.proxy.slow_drop_weight,
+            fast_peak_weight=self.proxy.fast_peak_weight,
         )
         rc.results.append({"episode": self.episodes, **result})
         self.logger.record("real_check/order_agree", result["order_agree"])
@@ -258,6 +262,7 @@ def train(
     shaping: bool = True,
     profiles_path: Path | None = PROFILES_PATH,
     slow_drop_weight: float = SLOW_DROP_WEIGHT,
+    fast_peak_weight: float = FAST_PEAK_WEIGHT,
 ) -> Path:
     """方策を学習し、最後に保存した方策のパスを返す。
 
@@ -274,6 +279,7 @@ def train(
         shaping=shaping,
         profiles=profiles,
         slow_drop_weight=slow_drop_weight,
+        fast_peak_weight=fast_peak_weight,
     )
     model = new_model(env, seed=seed)
     run_log = RunLog(
@@ -288,6 +294,7 @@ def train(
             "seed": seed,
             "shaping": shaping,
             "slow_drop_weight": slow_drop_weight,
+            "fast_peak_weight": fast_peak_weight,
             "clip_profiles": str(profiles_path) if profiles else None,
             "save_every": save_every,
             "log_every": log_every,
@@ -370,6 +377,12 @@ def main(argv: list[str] | None = None) -> None:
         default=SLOW_DROP_WEIGHT,
         help="drop を遅く流すことへの減点の重み (0 なら減点しない)",
     )
+    parser.add_argument(
+        "--fast-peak-weight",
+        type=float,
+        default=FAST_PEAK_WEIGHT,
+        help="drop の強い小節ほど速く流すことへの加点の重み (0 なら加点しない)",
+    )
     args = parser.parse_args(argv)
     path = train(
         args.data_dir,
@@ -387,6 +400,7 @@ def main(argv: list[str] | None = None) -> None:
         shaping=not args.no_shaping,
         profiles_path=None if args.no_clip_profiles else args.clip_profiles,
         slow_drop_weight=args.slow_drop_weight,
+        fast_peak_weight=args.fast_peak_weight,
     )
     print(path)
 

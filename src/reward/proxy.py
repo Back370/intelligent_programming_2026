@@ -2,7 +2,8 @@
 
 映像を作らずに、軽量版ルール評価 (src/eval/rule_eval_lite.py、1 回数ミリ秒) で採点し、
 src/reward/combine.py と同じ式で報酬にする (`reward.source = "proxy"`)。drop を遅く流した分の
-減点 (src/reward/slow_drop.py) も同じように入れる。
+減点 (src/reward/slow_drop.py) と、drop の強い小節ほど速く流した分の加点 (src/reward/fast_peak.py)
+も同じように入れる。
 環境 (src/policy/env.py) の episode_reward_fn に渡す。
 
 LLM 評価の代わりになる報酬モデル (RWD-02) はまだないので、今は α = 1 (ルール評価のみ。
@@ -21,6 +22,7 @@ import numpy as np
 
 from src.eval.rule_eval_lite import LiteEvaluator
 from src.reward.combine import combine, with_reward
+from src.reward.fast_peak import FAST_PEAK_WEIGHT, fast_peak_bonus
 from src.reward.slow_drop import SLOW_DROP_WEIGHT, slow_drop_penalty
 
 PLACEHOLDER_RUN_ID = "00000000-000000-0000"
@@ -37,6 +39,7 @@ class ProxyReward:
         profiles: 素材のフレームごとの特徴の表 (src/eval/clip_profiles.py の load_profiles())。
             渡すと軽量版がそれで見積もる (本物とのずれが小さい)。
         slow_drop_weight: drop を遅く流すことへの減点の重み。0 なら減点しない。
+        fast_peak_weight: drop の強い小節ほど速く流すことへの加点の重み。0 なら加点しない。
     """
 
     def __init__(
@@ -46,6 +49,7 @@ class ProxyReward:
         alpha: float = 1.0,
         profiles: dict | None = None,
         slow_drop_weight: float = SLOW_DROP_WEIGHT,
+        fast_peak_weight: float = FAST_PEAK_WEIGHT,
     ) -> None:
         if alpha != 1:
             raise NotImplementedError(
@@ -53,6 +57,7 @@ class ProxyReward:
             )
         self.alpha = alpha
         self.slow_drop_weight = slow_drop_weight
+        self.fast_peak_weight = fast_peak_weight
         curves_list = [curves] if isinstance(curves, dict) else list(curves)
         self._catalog = catalog
         self._profiles = profiles
@@ -69,8 +74,16 @@ class ProxyReward:
         if song_id not in self._lite:
             raise KeyError(f"curves.json を渡していない曲: {song_id}")
         score = self._lite[song_id](envelope)
-        penalty = slow_drop_penalty(envelope["cue_sheet"], self.slow_drop_weight)
-        return with_reward(score, self.alpha, source="proxy", penalty=penalty)
+        return with_reward(
+            score, self.alpha, source="proxy", **self._adjust(envelope["cue_sheet"], score)
+        )
+
+    def _adjust(self, sheet: dict, score: dict) -> dict[str, float]:
+        """ルール評価に足し引きする分 (combine の penalty と bonus)。"""
+        return {
+            "penalty": slow_drop_penalty(sheet, self.slow_drop_weight),
+            "bonus": fast_peak_bonus(sheet, score["timeline"], self.fast_peak_weight),
+        }
 
     def __call__(self, sheet: dict, brief: dict) -> float:
         """環境の episode_reward_fn。できあがったキューシートの報酬を返す。"""
@@ -93,8 +106,13 @@ class ProxyReward:
         score = LiteEvaluator(prefix, self._catalog, self._profiles)(
             {"song_id": song_id, "run_id": PLACEHOLDER_RUN_ID, "cue_sheet": sheet}
         )
-        penalty = slow_drop_penalty(sheet, self.slow_drop_weight)
-        return combine(score["total"], None, self.alpha, hard_ok=score["hard_ok"], penalty=penalty)
+        return combine(
+            score["total"],
+            None,
+            self.alpha,
+            hard_ok=score["hard_ok"],
+            **self._adjust(sheet, score),
+        )
 
 
 def _frame_arrays(curves: dict) -> dict[str, np.ndarray]:

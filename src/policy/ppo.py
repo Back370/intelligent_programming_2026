@@ -19,6 +19,7 @@ from sb3_contrib import MaskablePPO
 from src import trace
 from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
 from src.policy.env import CueSheetEnv
+from src.reward.fast_peak import FAST_PEAK_WEIGHT
 from src.reward.proxy import ProxyReward
 from src.reward.slow_drop import SLOW_DROP_WEIGHT
 
@@ -75,13 +76,14 @@ def make_env(
     shaping: bool = True,
     profiles: dict | None = None,
     slow_drop_weight: float = SLOW_DROP_WEIGHT,
+    fast_peak_weight: float = FAST_PEAK_WEIGHT,
 ) -> CueSheetEnv:
     """学習用の環境。reset のたびに曲を 1 つ選び、エピソードの終わりに軽量版の報酬を出す。
 
     shaping なら、書きかけのキューシートの点数をポテンシャルにして、ステップごとに報酬を整形する
     (src/policy/env.py)。最適な方策は変わらず、途中の判断の良し悪しが伝わりやすくなる。
     """
-    proxy = ProxyReward(curves, catalog, alpha, profiles, slow_drop_weight)
+    proxy = ProxyReward(curves, catalog, alpha, profiles, slow_drop_weight, fast_peak_weight)
     return CueSheetEnv(
         briefs,
         catalog,
