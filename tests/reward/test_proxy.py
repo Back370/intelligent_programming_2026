@@ -41,7 +41,7 @@ def curves(brief, catalog) -> dict:
 
 def test_reward_is_lite_total(brief, catalog, curves):
     sheet = run_episode(CueSheetEnv(brief, catalog), RandomPolicy(0))
-    reward = ProxyReward(curves, catalog, slow_drop_weight=0)(sheet, brief)
+    reward = ProxyReward(curves, catalog, slow_drop_weight=0, fast_peak_weight=0)(sheet, brief)
 
     assert reward == LiteEvaluator(curves, catalog).total(sheet)
     assert 0 <= reward <= 1
@@ -53,11 +53,21 @@ def test_slow_drop_lowers_reward_and_potential(brief, catalog, curves):
         if section["label"] == "drop":
             for cue in section["cues"]:
                 cue["speed"] = 0.5
-    off = ProxyReward(curves, catalog, slow_drop_weight=0)
-    on = ProxyReward(curves, catalog, slow_drop_weight=0.15)
+    off = ProxyReward(curves, catalog, slow_drop_weight=0, fast_peak_weight=0)
+    on = ProxyReward(curves, catalog, slow_drop_weight=0.15, fast_peak_weight=0)
 
     assert on(sheet, brief) == pytest.approx(off(sheet, brief) - 0.15)
     assert on.potential(sheet, brief) == pytest.approx(off.potential(sheet, brief) - 0.15)
+
+
+def test_fast_peak_raises_reward_and_potential(brief, catalog, curves, monkeypatch):
+    monkeypatch.setattr("src.reward.fast_peak.fast_peak_score", lambda sheet, timeline: 0.5)
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+    off = ProxyReward(curves, catalog, fast_peak_weight=0)
+    on = ProxyReward(curves, catalog, fast_peak_weight=0.1)
+
+    assert on(sheet, brief) == pytest.approx(off(sheet, brief) + 0.05)
+    assert on.potential(sheet, brief) == pytest.approx(off.potential(sheet, brief) + 0.05)
 
 
 def test_rule_policy_beats_random_policy(brief, catalog, curves):

@@ -36,6 +36,7 @@ from src.policy.plan import write_cue
 from src.render.clips import DATASET_DIR
 from src.render.render import render
 from src.reward.combine import combine
+from src.reward.fast_peak import FAST_PEAK_WEIGHT, fast_peak_bonus
 from src.reward.log import LOGS_DIR
 from src.reward.record import record_run
 from src.reward.slow_drop import SLOW_DROP_WEIGHT, slow_drop_penalty
@@ -72,6 +73,7 @@ def check_real(
     dataset_dir: Path = DATASET_DIR,
     keep_frames: bool = False,
     slow_drop_weight: float = SLOW_DROP_WEIGHT,
+    fast_peak_weight: float = FAST_PEAK_WEIGHT,
 ) -> dict:
     """song_ids の曲を 1 件ずつ本物の評価で採点し、軽量版との一致の度合いを返す。
 
@@ -98,6 +100,7 @@ def check_real(
             episode=episode,
             logs_dir=logs_dir,
             slow_drop_weight=slow_drop_weight,
+            fast_peak_weight=fast_peak_weight,
         )
         real = json.loads(score_path.read_text(encoding="utf-8"))
         curves = json.loads(curves_path.read_text(encoding="utf-8"))
@@ -105,7 +108,10 @@ def check_real(
         lite = LiteEvaluator(curves, catalog, profiles)(cue)
         pairs.append((real, lite))
         penalty = slow_drop_penalty(cue["cue_sheet"], slow_drop_weight)
-        proxy.append(combine(lite["total"], None, 1.0, hard_ok=lite["hard_ok"], penalty=penalty))
+        bonus = fast_peak_bonus(cue["cue_sheet"], lite["timeline"], fast_peak_weight)
+        proxy.append(
+            combine(lite["total"], None, 1.0, hard_ok=lite["hard_ok"], penalty=penalty, bonus=bonus)
+        )
         runs.append(str(run_dir))
         if not keep_frames:
             shutil.rmtree(run_dir / "frames", ignore_errors=True)
