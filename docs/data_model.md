@@ -23,7 +23,7 @@
 | 版 | ファイル | 書く人 | 読む人 | Notion からの変更 |
 |---|---|---|---|---|
 | `brief-1` | brief.json | 🅱 ① | 🅰 ② | なし |
-| `curves-1` | curves.json | 🅱 ① | 🅰 ②・報酬 / 🅱 ③・④ | **版を付けた** (Notion では版なし) |
+| `curves-2` | curves.json | 🅱 ① | 🅰 ②・報酬 / 🅱 ③・④ | **版を付けた** (Notion では版なし)。`curves-2` で `drop_hits` を追加 (`curves-1` もそのまま読める) |
 | `cue-envelope-2` | cue.json (実行計画書) | 🅰 ② | 🅱 ③・④ | なし |
 | `score-2` | score.json (採点結果) | 🅱 ④ + 🅰 報酬 | 🅰 報酬・ログ | なし |
 | `log-3` | logs/YYYYMMDD.jsonl | 🅰 | 全員 | **`human` を削除** (log-2 → log-3) |
@@ -77,15 +77,16 @@ python -m src.extract.extract_params <音声ファイル> [--data-dir data]   # 
 
 ---
 
-## 2. curves.json (① → ②・③・④) 🅱 — `curves-1`
+## 2. curves.json (① → ②・③・④) 🅱 — `curves-2`
 
 フレームごと (30fps) の値。配列の長さはすべて `n_frames` = `ceil(duration_sec × fps)` にそろえる。
 Notion では版がなかったが、出力するファイルにはすべて版を書く決まり (`spec.md` §6) なので `curves-1` を付けた。🅱 の ③・④ のほか、🅰 の ② 方策 (観測の小節ごとの盛り上がりと打楽器の強さ) と学習中の報酬 (軽量版ルール評価) が読む。
 
 ```json
 {
-  "schema_version": "curves-1", "song_id": "3f2a9c1b7d4e",
+  "schema_version": "curves-2", "song_id": "3f2a9c1b7d4e",
   "fps": 30, "duration_sec": 91.0, "n_frames": 2730, "bar_offset_sec": 0.312,
+  "drop_hits": [{"bar": 24, "sec": 44.91}],
   "beats": [1, 0, 0, ...], "downbeats": [1, 0, 0, ...],
   "kick": [0.92, 0.61, ...], "snare": [...], "hihat": [...],
   "low": [...], "mid": [...], "high": [...], "rms": [...], "centroid": [...], "onset": [...],
@@ -96,6 +97,7 @@ Notion では版がなかったが、出力するファイルにはすべて版�
 | キー | 内容 |
 |---|---|
 | `bar_offset_sec` | 0 番の小節の頭の時刻 (0 以上 `bar_sec` 未満)。小節 b (b ≥ 1) は `bar_offset_sec + b × bar_sec` から始まる。それより前 (弱起や無音) は 0 番の小節に含める。キューシートは小節番号と `bar_sec` しか持たないので、③・④ はこれで小節の時刻を求める |
+| `drop_hits` | drop の区間で、低音が入る時刻が小節の頭とずれているもの。③ と ④ は、`bar` から始まる cue の切替を `sec` に合わせる。小節番号・区間・拍は変えない。ずれが小さいか、低音の変化がはっきりしない drop は入れない (`src/extract/drop_hit.py`)。`curves-1` にはなく、その場合は今までどおり小節の頭で切り替える |
 | `beats` / `downbeats` | 拍・小節頭。そのフレームに拍 (小節の頭) があれば 1、なければ 0 |
 | `kick` / `snare` / `hihat` | 打楽器ごとの強さ (0〜1) |
 | `low` / `mid` / `high` | 帯域ごとの音量 (〜200Hz / 200〜2,000Hz / 2,000Hz〜、0〜1) |

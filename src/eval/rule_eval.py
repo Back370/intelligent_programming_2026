@@ -38,6 +38,7 @@ import numpy as np
 
 from src.eval import visual
 from src.extract.check import schema_errors
+from src.render.render import Timing, cue_starts, hits_of
 
 SCORING_VERSION = "w-v2"
 WEIGHTS = {"arc": 0.30, "sync": 0.25, "variety": 0.15, "calm": 0.15, "exposure": 0.15}
@@ -272,19 +273,23 @@ class Bars:
         return len(self.energy)
 
 
-def cue_switch_frames(sheet: dict, bars: Bars) -> list[tuple[int, int]]:
+def cue_switch_frames(
+    sheet: dict, bars: Bars, starts: list[int] | None = None
+) -> list[tuple[int, int]]:
     """cue.json で素材が切り替わるフレームと、切替にかかるフレーム数。
 
     同じ素材が続くとき (レンダラはそのまま再生を続ける) と、曲の頭は数えない。
+    starts は cue ごとの始まりのフレーム (render.cue_starts)。省略すると小節の頭。
     """
     beat_frames = 60 / sheet["global"]["bpm"] * FPS
+    cues = [cue for sec in sheet["sections"] for cue in sec["cues"]]
+    if starts is None:
+        starts = [bars.starts[cue["bar"]] for cue in cues]
     out, prev = [], None
-    for sec in sheet["sections"]:
-        for cue in sec["cues"]:
-            f = bars.starts[cue["bar"]]
-            if prev is not None and cue["clip"] != prev:
-                out.append((f, int(round(cue["transition"]["beats"] * beat_frames))))
-            prev = cue["clip"]
+    for f, cue in zip(starts, cues, strict=True):
+        if prev is not None and cue["clip"] != prev:
+            out.append((f, int(round(cue["transition"]["beats"] * beat_frames))))
+        prev = cue["clip"]
     return out
 
 
@@ -330,7 +335,10 @@ def evaluate(
     vpeaks = peaks(pulse)
     intensity = video.intensity[:n]
     # 切替 = cue.json の素材の切替 + 映像から見つけたハードカット (cue の切替と重なるものを除く)
-    switches = [(f, length) for f, length in cue_switch_frames(sheet, bars) if f < n]
+    g = sheet["global"]
+    timing = Timing(n, g["bpm"], g["bar_sec"], curves["bar_offset_sec"], hits_of(curves))
+    starts = cue_starts([cue for sec in sheet["sections"] for cue in sec["cues"]], timing)
+    switches = [(f, length) for f, length in cue_switch_frames(sheet, bars, starts) if f < n]
     seen = [
         f
         for f in np.nonzero(video.cuts[:n])[0]

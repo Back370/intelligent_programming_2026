@@ -7,6 +7,7 @@ data/<song_id>/<run_id>/frames/000000.jpg … と frames.json を書く。
 時刻の決まり:
 - フレーム i は曲の頭から i / 30 秒。枚数は curves.json の n_frames (曲の長さぶん)
 - 小節 b (b ≥ 1) は bar_offset_sec + b × bar_sec から始まる (curves.json)。0 番の小節は曲の頭から
+- drop の頭の cue は、curves.json の drop_hits があればその時刻 (低音が入る瞬間) に切り替える
 - 素材は speed × 曲の BPM / 素材の native_bpm の速さで再生し、素材の最後まで来たら頭に戻る
 - 前の cue と同じ素材が続く (切替方 none) ときは、頭に戻さず続きから再生する
 - 切替 (crossfade / wipe / glitch) は cue の頭から transition.beats 拍の間、
@@ -28,7 +29,7 @@ import math
 import subprocess
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +59,8 @@ class Timing:
     bpm: float
     bar_sec: float
     bar_offset_sec: float
+    hits: dict[int, float] = field(default_factory=dict)
+    """小節番号 → その小節から始まる cue の切替の時刻 (秒)。curves.json の drop_hits。"""
 
     @property
     def beat_sec(self) -> float:
@@ -68,6 +71,30 @@ class Timing:
         if bar == 0:
             return 0
         return min(self.n_frames, int(round((self.bar_offset_sec + bar * self.bar_sec) * FPS)))
+
+    def cue_frame(self, bar: int) -> int:
+        """小節 bar から始まる cue に切り替わるフレーム。"""
+        if bar in self.hits:
+            return min(self.n_frames, int(round(self.hits[bar] * FPS)))
+        return self.bar_frame(bar)
+
+
+def hits_of(curves: dict) -> dict[int, float]:
+    """curves.json の drop_hits を {小節番号: 時刻} にする (curves-1 にはないので空)。"""
+    return {h["bar"]: h["sec"] for h in curves.get("drop_hits", [])}
+
+
+def cue_starts(cues: list[dict], timing: Timing) -> list[int]:
+    """cue ごとの始まりのフレーム。drop_hits でずらした cue も、前後の cue を追い越さない。"""
+    grid = [timing.bar_frame(c["bar"]) for c in cues]
+    out = []
+    for k, cue in enumerate(cues):
+        f = timing.cue_frame(cue["bar"])
+        if k > 0 and f != grid[k]:
+            after = grid[k + 1] if k + 1 < len(cues) else timing.n_frames
+            f = grid[k] if not out[-1] < f < after else f
+        out.append(f)
+    return out
 
 
 @dataclass(frozen=True)
@@ -89,10 +116,10 @@ class Segment:
 def segments(sheet: dict, timing: Timing) -> list[Segment]:
     """キューシートの cue を、曲の頭から順にフレームの範囲にする。"""
     cues = [cue for sec in sheet["sections"] for cue in sec["cues"]]
+    starts = [*cue_starts(cues, timing), timing.n_frames]
     out, prev_clip = [], None
     for k, cue in enumerate(cues):
-        start = timing.bar_frame(cue["bar"])
-        end = timing.bar_frame(cues[k + 1]["bar"]) if k + 1 < len(cues) else timing.n_frames
+        start, end = starts[k], starts[k + 1]
         changes = cue["clip"] != prev_clip
         kind = cue["transition"]["type"]
         beats = cue["transition"]["beats"]
@@ -304,7 +331,9 @@ def render(
         raise ValueError(f"cue.json と curves.json の曲が違う: {envelope['song_id']}")
     sheet = envelope["cue_sheet"]
     g = sheet["global"]
-    timing = Timing(curves["n_frames"], g["bpm"], g["bar_sec"], curves["bar_offset_sec"])
+    timing = Timing(
+        curves["n_frames"], g["bpm"], g["bar_sec"], curves["bar_offset_sec"], hits_of(curves)
+    )
     trace.record(
         "start",
         cue=cue_path,
@@ -325,7 +354,7 @@ def render(
         old.unlink()
 
     if effect_fn is None and effects:
-        effect_fn = CurveEffects(curves, FPS, jpeg_quality=quality, bar_frame=timing.bar_frame)
+        effect_fn = CurveEffects(curves, FPS, jpeg_quality=quality, bar_frame=timing.cue_frame)
     library = ClipLibrary(catalog, dataset_dir, width, height)
     listing = []
     tracing = trace.active()
