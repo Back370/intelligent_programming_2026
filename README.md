@@ -36,6 +36,7 @@ python -m src.eval.monitor data/ --lite  # 方策の出力の偏り・抜け穴�
 python -m src.policy.train_ppo data/ --steps 200000   # 方策の学習 → models/ppo-v1/<checkpoint>.zip (sb3-contrib が要る)
 python -m src.policy.check_real models/ppo-v1/200k.zip data/  # 学習した方策を本物の評価で照合
 python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --planner rl --model models/ppo-v1/200k.zip
+python -m src.human.server data/human/<session>/  # 人の比較評価をブラウザでやる (準備は src.human.review prepare、testing.md §5.1)
 ```
 
 ## Git に入れないファイルの置き場所
