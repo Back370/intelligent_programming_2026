@@ -159,7 +159,7 @@
       }
     },
     "reward": {
-      "description": "A が追記する。報酬 = alpha × rule + (1 − alpha) × llm − penalty (0 より下げない。門番を通らなければ 0)",
+      "description": "A が追記する。報酬 = alpha × rule + (1 − alpha) × llm − penalty + bonus (0〜1 に収める。門番を通らなければ 0)",
       "type": "object",
       "required": ["rule", "llm", "alpha", "value", "source"],
       "additionalProperties": false,
@@ -172,6 +172,10 @@
         "alpha": {"description": "報酬のうちルール評価の割合", "$ref": "#/$defs/unit"},
         "penalty": {
           "description": "drop を遅く流した分の減点 (小数 3 桁)。減点がなければ書かない",
+          "$ref": "#/$defs/unit"
+        },
+        "bonus": {
+          "description": "drop の強い小節ほど速く流した分の加点 (小数 3 桁)。加点がなければ書かない",
           "$ref": "#/$defs/unit"
         },
         "value": {"description": "報酬 (小数 3 桁)", "$ref": "#/$defs/unit"},
