@@ -18,7 +18,7 @@ from sb3_contrib import MaskablePPO
 
 from src import trace
 from src.policy.actions import PRESET_NAMES, SPEEDS, TRANSITION_NAMES
-from src.policy.env import CueSheetEnv
+from src.policy.env import OBS_DIM, OBS_DIM_BEFORE_DROP, CueSheetEnv
 from src.reward.fast_peak import FAST_PEAK_WEIGHT
 from src.reward.proxy import ProxyReward
 from src.reward.slow_drop import SLOW_DROP_WEIGHT
@@ -102,18 +102,26 @@ class PPOPolicy:
     """学習した方策。src/policy/baselines.py の方策と同じく、環境を受け取って行動を返す。
 
     確率が最も高い行動を選ぶ (同じ曲なら毎回同じキューシートになる)。
+    観測に drop の中での位置づけを足す前に学習した方策も使える。足した分は観測の末尾にあるので、
+    学習したときの長さだけを頭から渡す。
     """
 
     def __init__(self, model_path: Path) -> None:
         self.model_path = model_path
         self.model = MaskablePPO.load(model_path, device="cpu")
+        self.obs_dim = int(self.model.observation_space.shape[0])
+        if self.obs_dim not in (OBS_DIM, OBS_DIM_BEFORE_DROP):
+            raise ValueError(
+                f"{model_path} の観測は {self.obs_dim} 次元で、今のコードでは使えない"
+                f" (使えるのは {OBS_DIM} か {OBS_DIM_BEFORE_DROP} 次元)"
+            )
 
     @property
     def info(self) -> dict:
         return policy_info(self.model_path)
 
     def __call__(self, env: CueSheetEnv) -> list[int]:
-        obs, masks = env.observation(), env.action_masks()
+        obs, masks = env.observation()[: self.obs_dim], env.action_masks()
         action, _ = self.model.predict(obs, action_masks=masks, deterministic=True)
         if trace.active():
             trace.note(rl=self._explain(env, obs, masks))

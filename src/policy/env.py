@@ -26,6 +26,9 @@
   区間の平均だけでは、長い区間の中の変化が見えないため。curves.json を渡さないときは
   区間の値で代わりにする
 - 直前の選択と、候補 6 本の素材の特徴
+- 今のフレーズが、その曲の drop の中で強いほうか弱いほうか (同じ盛り上がりでも、曲によって
+  強い側にも弱い側にもなるため)。後から足したので末尾に置く。前に学習した方策には、
+  これを除いた頭の部分だけを渡す (src/policy/ppo.py)
 
 注文 (theme.json、src/theme/) を渡すと、候補 6 本を注文のタグが付いた素材に寄せる
 (pick_candidates)。観測と行動の形は変わらないので、学習済みの方策をそのまま使える。
@@ -307,12 +310,29 @@ def song_outlook(sections: Sequence[dict], i: int, n_bars: int) -> list[float]:
     return out
 
 
+def drop_outlook(energy: float, drop_energies: np.ndarray) -> list[float]:
+    """今のフレーズの、曲の中の drop の小節どうしで比べた位置づけ (drop の区間だけで使う)。
+
+    - 順位: 今のフレーズより弱い drop の小節の割合 (同じ強さは半分と数える。0 が最も弱い)
+    - 差の大きさ: drop の小節の盛り上がりの、上から 2 割と下から 2 割の境目の差
+      (小さければ平らな drop で、順位にあまり意味がない)
+    """
+    below = (drop_energies < energy).mean() + (drop_energies == energy).mean() / 2
+    low, high = np.percentile(drop_energies, [20, 80])
+    return [_clip01(below), _clip01(high - low)]
+
+
 _SECTION_DIM = 5 + len(TRENDS) + len(LABELS)
 _OUTLOOK_DIM = 2 + len(LABELS) + 2 + 2
 _PHRASE_DIM = PHRASE_BARS + len(DRUMS)
 _CONTEXT_DIM = 2 + 2 + len(CATEGORIES) + len(PRESET_NAMES) + 2
 _CANDIDATE_DIM = 4 + len(CATEGORIES) + 1
-OBS_DIM = _SECTION_DIM + _OUTLOOK_DIM + _PHRASE_DIM + _CONTEXT_DIM + N_CANDIDATES * _CANDIDATE_DIM
+_DROP_DIM = 2
+OBS_DIM_BEFORE_DROP = (
+    _SECTION_DIM + _OUTLOOK_DIM + _PHRASE_DIM + _CONTEXT_DIM + N_CANDIDATES * _CANDIDATE_DIM
+)
+"""drop の中での位置づけを足す前の観測の長さ。2026-12-25 までに学習した方策はこの長さで動く。"""
+OBS_DIM = OBS_DIM_BEFORE_DROP + _DROP_DIM
 
 
 def observation_names() -> list[str]:
@@ -335,6 +355,7 @@ def observation_names() -> list[str]:
         names += [f"cand{i}.{k}" for k in ("present", "motion", "brightness", "flash")]
         names += [f"cand{i}.category={c}" for c in CATEGORIES]
         names += [f"cand{i}.is_prev"]
+    names += ["drop.energy_rank", "drop.energy_spread"]
     return names
 
 
@@ -389,6 +410,7 @@ class CueSheetEnv(gym.Env):
 
         self.brief: dict = {}
         self._profile = np.zeros((0, 1 + len(DRUMS)))
+        self._drop_energies = np.zeros(0)
         self._phrases: list[Phrase] = []
         self._t = 0
         self._sections_out: list[dict] = []
@@ -410,6 +432,11 @@ class CueSheetEnv(gym.Env):
             curves = self._curves.get(self.brief["song_id"])
             self._profiles[index] = bar_profile(self.brief, curves)
         self._profile = self._profiles[index]
+        in_drop = np.zeros(len(self._profile), dtype=bool)
+        for sec in self.brief["sections"]:
+            if sec["label"] == "drop":
+                in_drop[sec["bars"][0] : sec["bars"][1] + 1] = True
+        self._drop_energies = self._profile[in_drop, 0]
         self._phrases = split_phrases(self.brief)
         self._t = 0
         self._sections_out = []
@@ -773,6 +800,12 @@ class CueSheetEnv(gym.Env):
             ]
             features += _one_hot(c["category"], CATEGORIES)
             features += [float(c["id"] == self._run_clip)]
+
+        # 後から足した分は末尾に置く (前に学習した方策には、ここより前だけを渡す)
+        if sec["label"] == "drop":
+            features += drop_outlook(float(rows[:, 0].mean()), self._drop_energies)
+        else:
+            features += [0.0] * _DROP_DIM
 
         obs = np.asarray(features, dtype=np.float32)
         assert obs.shape == (OBS_DIM,)

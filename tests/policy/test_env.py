@@ -14,10 +14,12 @@ from src.policy.actions import FLASH_LIMIT_PER_SEC, PRESET_NAMES, flash_rate
 from src.policy.baselines import rule_policy, run_episode
 from src.policy.env import (
     OBS_DIM,
+    OBS_DIM_BEFORE_DROP,
     CueSheetEnv,
     Phrase,
     bar_profile,
     brightness_ranks,
+    drop_outlook,
     make_concept,
     pick_candidates,
     song_outlook,
@@ -353,6 +355,35 @@ def test_observation_changes_inside_a_long_section(catalog):
     assert plain_first[:26] == pytest.approx(plain_second[:26])
     assert with_first[:26] == pytest.approx(with_second[:26])
     assert not np.allclose(with_first[phrase], with_second[phrase])
+
+
+def test_drop_outlook_is_relative_to_the_song():
+    """同じ盛り上がりでも、drop の中で強い側の曲と弱い側の曲で順位が変わる。"""
+    strong_side = drop_outlook(0.8, np.array([0.4, 0.5, 0.6, 0.8]))
+    weak_side = drop_outlook(0.8, np.array([0.8, 0.9, 1.0, 1.0]))
+    assert strong_side[0] > 0.5 > weak_side[0]
+
+
+def test_drop_outlook_of_flat_drop():
+    assert drop_outlook(0.8, np.full(8, 0.8)) == [0.5, 0.0]
+
+
+def test_drop_outlook_is_only_for_drops(catalog):
+    sections = [make_section("s0", "build", 0, 7, 0.4), make_section("s1", "drop", 8, 23, 0.9)]
+    brief = make_brief(sections)
+    sheet = run_episode(CueSheetEnv(brief, catalog), rule_policy)
+    curves = synth_curves(sheet, song_id=brief["song_id"])
+    curves["rms"] = list(np.linspace(0, 1, curves["n_frames"]))
+    env = CueSheetEnv(brief, catalog, curves=curves)
+    obs, _ = env.reset(seed=0)
+    ranks, terminated = [], False
+    while not terminated:
+        if env.section["label"] == "drop":
+            ranks.append(float(obs[OBS_DIM_BEFORE_DROP]))
+        else:
+            assert not obs[OBS_DIM_BEFORE_DROP:].any()
+        obs, _, terminated, _, _ = env.step(rule_policy(env))
+    assert ranks == sorted(ranks) and ranks[0] < 0.5 < ranks[-1]  # だんだん盛り上がる曲
 
 
 def test_curves_of_other_song_are_not_used(brief, catalog):
