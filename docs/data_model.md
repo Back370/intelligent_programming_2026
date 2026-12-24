@@ -22,17 +22,18 @@
 
 | 版 | ファイル | 書く人 | 読む人 | Notion からの変更 |
 |---|---|---|---|---|
-| `brief-1` | brief.json | 🅱 ① | 🅰 ②・④' | なし |
+| `brief-1` | brief.json | 🅱 ① | 🅰 ② | なし |
 | `curves-2` | curves.json | 🅱 ① | 🅰 ②・報酬 / 🅱 ③・④ | **版を付けた** (Notion では版なし)。`curves-2` で `drop_hits` を追加 (`curves-1` もそのまま読める) |
 | `cue-envelope-2` | cue.json (実行計画書) | 🅰 ② | 🅱 ③・④ | なし |
-| `score-2` | score.json (採点結果) | 🅱 ④ + 🅰 ④'・報酬 | 🅰 報酬・ログ | なし |
+| `score-2` | score.json (採点結果) | 🅱 ④ + 🅰 報酬 | 🅰 報酬・ログ | なし |
 | `log-3` | logs/YYYYMMDD.jsonl | 🅰 | 全員 | **`human` を削除** (log-2 → log-3) |
-| `cat-v1` | clip_catalog.json | 🅱 | 🅰 ② / 🅱 ③ | なし |
+| `cat-v1` | clip_catalog.json | 🅱 | 🅰 注文・② / 🅱 ③ | なし |
+| `theme-1` | theme.json (注文を素材のタグに訳したもの) | 🅰 注文 (LLM) | 🅰 ② | **新規** (2026-12-23)。注文があるときだけ作る |
 | `frame-1` | frames.json | 🅱 ③ | 🅲 ⑤ | **新規 (案)** |
 
 ---
 
-## 1. brief.json (① → ②・④') 🅱
+## 1. brief.json (① → ②) 🅱
 
 extract_params.py で出力する。曲の区間表。
 
@@ -72,7 +73,7 @@ python -m src.extract.extract_params <音声ファイル> [--data-dir data]   # 
 - allin1 は使わない (macOS で入れにくいため)。本物の曲で区間の推定が外れるときは、変わり目の探し方と種類の付け方の規則を直す。
 - 本物の曲は Git に入れられないので、テストには拍・小節・区間の答えが分かっている合成曲 (`src/extract/synth_song.py`) を使う。
 
-方策はこの区間の値を観測として使う。LLM 審査役には、曲の説明として文字で添えることがある (添えるかは JDG-02 で決める。`architecture.md` §5.1)。
+方策はこの区間の値を観測として使う。
 
 ---
 
@@ -115,7 +116,7 @@ Notion では版がなかったが、出力するファイルにはすべて版�
 ## 3. cue.json — 実行計画書 (② → ③・④) 🅰
 
 中身の形式は `cue_sheet.schema.json` (version `"1.0"`) のまま。書き手が LLM から方策に変わったため、外枠だけを変えている。
-`concept` と `intent` は方策が文章を書けないので、コードが区間の種類とエネルギーから定型文で埋める (例:「drop：最大エネルギー」)。
+`concept` と `intent` は方策が文章を書けないので、コードが区間の種類とエネルギーから定型文で埋める (例:「drop：最大エネルギー」)。注文があるときは、`concept` の頭に注文の文を書く (例:「注文「海っぽく」。intro：静かな立ち上がり → …」)。
 
 ```json
 {
@@ -216,11 +217,49 @@ python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --c
 python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/<song_id>/brief.json --catalog catalog/clip_catalog.json
 ```
 
+### 3.2 theme.json — 注文を素材のタグに訳したもの (注文 → ②) 🅰 — `theme-1`
+
+利用者の注文の文と、LLM がそれを訳した素材のタグ。注文 (`--order`) があるときだけ、cue.json と同じ `data/<song_id>/<run_id>/` に書く。② 方策は、候補 6 本をこのタグに寄せる (`architecture.md` §5.2)。
+
+```json
+{
+  "schema_version": "theme-1",
+  "order": "海の中にいるような感じにして。人は出さないで",
+  "use": ["waves", "coral", "bubbles"],
+  "avoid": ["figure", "face"],
+  "catalog_version": "cat-v1",
+  "translator": {
+    "model": "qwen2.5:7b-instruct", "prompt": "order-v1",
+    "image": "海、水中、波、珊瑚、泡。人はなし", "dropped": ["sea", "fish"]
+  }
+}
+```
+
+| キー | 意味 |
+|---|---|
+| `order` | 利用者が書いた注文の文 |
+| `use` | 注文に合うタグ。付いている素材を候補に寄せる。空なら寄せない |
+| `avoid` | 注文で断られたタグ。付いている素材を候補から外す |
+| `catalog_version` | タグを選んだ素材カタログの版 |
+| `translator` | 訳した LLM のモデルと指示文の版、思い浮かべた物 (`image`)、カタログにないので捨てた語 (`dropped`)。手で書いたときは `null` |
+
+- `use` と `avoid` は、素材カタログにあるタグだけ。読むとき (`src/theme/order.py` の `load_theme`) に確かめ、ないタグがあれば止める。
+- LLM を使わず、手で書いてもよい。
+- スキーマは `schemas/theme.schema.json`、例は `examples/theme_example.json`。
+
+```bash
+python -m src.theme.order "海っぽく" data/<song_id>/<run_id>/                       # → theme.json (手元の Ollama で訳す)
+python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ --theme data/<song_id>/<run_id>/theme.json
+python -m src.pipeline <音声ファイル> --order "海っぽく"                               # 全体を通すときはこれだけ
+```
+
 ---
 
-## 4. score.json — 採点結果 (④・④' → 報酬・ログ) 🅱 + 🅰
+## 4. score.json — 採点結果 (④ → 報酬・ログ) 🅱 + 🅰
 
-ルール部分は rule_eval.py の出力そのまま (🅱)。🅰 が `llm_judge` と `reward` を追記する。
+ルール部分は rule_eval.py の出力そのまま (🅱)。🅰 が `reward` を追記する。
+
+> LLM 審査役をやめたので (2026-12-23、`architecture.md` §5.3)、**`llm_judge` は書かず、`reward` は `{"llm": null, "alpha": 1.0}` になる**。形式 (score-2) は変えていない。下の例とキーの説明は、審査役を試したときの記録として残す。
 
 ```json
 {
@@ -264,7 +303,7 @@ python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/
 | `llm_judge.score` | 同じ曲の他の案に対する勝率 (0〜1)。`criteria` に書けるのは `mood_fit` / `story` / `freshness` だけ |
 | `reward.rule` / `reward.llm` | 合成に使った `total` と `llm_judge.score`。α = 1 (ルールのみ) のときと、門番を通らず審査役に見せなかったときは `llm` を `null` にする |
 | `reward.value` | α × `rule` + (1 − α) × `llm` (小数 3 桁)。`hard_ok` が `false` なら 0 |
-| `reward.source` | `real` (本物の評価) / `proxy` (軽量版ルール評価 + 報酬モデル) |
+| `reward.source` | `real` (本物の評価) / `proxy` (軽量版ルール評価) |
 
 指標の重みと計算方法は [`architecture.md`](architecture.md) §6。
 
@@ -297,20 +336,22 @@ log-2 から `human` (M5GO のボタン評価) を削除した版。ボタン評
 
 | キー | 意味 |
 |---|---|
-| `phase` | `rollout` (学習中の試行) / `eval` (評価用の曲で採点) / `judge` (LLM の比較データ集め) / `live` (本番) |
+| `phase` | `rollout` (学習中の試行) / `eval` (評価用の曲で採点) / `judge` (LLM の比較データ集め。もう使わない) / `live` (本番) |
 | `scoring_version` / `judge_version` / `catalog_version` | どの版の評価・審査・素材カタログで採点したか。比較実験の再現に使う |
 
 目視評価 (HUM-01) の結果はログに入れず、別の表で管理する (`testing.md` §5)。
 
-`src/reward/log.py` が cue.json と score.json から 1 行を作り、`logs/YYYYMMDD.jsonl` (`ts` の日付) に追記する。`planner` / `policy` / `catalog_version` / `cue_sheet` は cue.json から、`scoring_version` は score.json から、`judge_version` は score.json の `llm_judge` から写す (`llm_judge` がなければ `null`)。2 つのファイルの `song_id` / `run_id` が違えば止め、log-3 と score-2 のスキーマを通らなければ書かない。
+`src/reward/log.py` が cue.json と score.json から 1 行を作り、`logs/YYYYMMDD.jsonl` (`ts` の日付) に追記する。`planner` / `policy` / `catalog_version` / `cue_sheet` は cue.json から、`scoring_version` は score.json から、`judge_version` は score.json の `llm_judge` から写す (`llm_judge` がなければ `null`。審査役をやめたので、これからは `null`)。2 つのファイルの `song_id` / `run_id` が違えば止め、log-3 と score-2 のスキーマを通らなければ書かない。
 
 1 回の実行 (`data/<song_id>/<run_id>/`) ぶんを、報酬の書き込みとあわせて 1 コマンドで行える。
 
 ```bash
-python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] [--source real] [--episode N]
+python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 1.0] [--source real] [--episode N]
 ```
 
-### 5.1 judge.jsonl — LLM 審査役の比較結果 (1 組 = 1 行) 🅰 — 案
+### 5.1 judge.jsonl — LLM 審査役の比較結果 (1 組 = 1 行) 🅰 — もう使わない
+
+> 審査役と報酬モデルをやめたので (2026-12-23)、新しくは作らない。`data/` に残っている記録を読むための説明として残す。
 
 報酬モデル (RWD-02) の学習データにするため、審査役 (`src/judge/judge.py`) が 2 案を比べた結果を、曲ごとに `data/<song_id>/judge.jsonl` に 1 行ずつ残す。log-3 は 1 エピソード (1 案) = 1 行で、2 案の組と勝ち負けを書く場所がないため、別のファイルにした。読むのは A だけなので、`schema_version` はまだ付けていない (RWD-02 で形を決めるときに付ける)。
 
@@ -325,7 +366,7 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 0.7] 
 |---|---|
 | `winner` / `criteria` | `A` は `run_a`、`B` は `run_b` が良い。順番を入れ替えた 2 回の判定が割れたら `tie` |
 | `reasons` | 1 回目 (`run_a` を A にした) と 2 回目 (`run_b` を A にした) の理由。2 回目の理由の A・B は入れ替わっている |
-| `order_consistent` | 2 回の判定の `winner` がそろったか。`false` の割合が 30% を超えたら、審査役は判定できていないとみなす (`architecture.md` §5.2) |
+| `order_consistent` | 2 回の判定の `winner` がそろったか。`false` の割合が 30% を超えたら、審査役は判定できていないとみなす (`judge_design.md` §5.2) |
 
 案ごとの勝率は、同じ曲の案のすべての組を比べてから score.json の `llm_judge` に書く。
 
@@ -340,8 +381,9 @@ python -m src.judge.judge data/<song_id>/ --audio <曲の音声> --base-url http
 | ファイル | 中身 |
 |---|---|
 | `run.json` | 入力と設定 (`meta`)、Git のコミットと未コミットの変更の有無、段ごとの時間と状態 (`stages`)、できたファイル (`outputs`)、全体の状態 (`running` / `done` / `failed` / `interrupted`)。落ちたときは `error` と `traceback`。各ファイルの読み方 (`guide`) も入れる |
+| `order.jsonl` | 注文 (`--order`) があるときだけ。LLM の答えそのまま、選んだタグ、捨てた語 |
 | `extract.jsonl` | ① テンポの推定と折り返し、拍の並びの探索結果、小節の頭の決め方 (スネアと音量の段差の点数)、正規化の範囲 (curves.json は正規化後の値しか持たないため)、小節ごとの特徴・盛り上がり・変わり具合、区間の変わり目の候補と選んだ・外した理由、区間の種類を付けた理由 |
-| `plan.jsonl` | ② 区間ごとの素材の候補 (合わなさの内訳つき)、ステップごとの状態・行動マスク・観測 (名前つき)・選んだ行動・できた cue・報酬。ルールベースは選んだ理由、学習した方策は各次元の確率と状態の価値 |
+| `plan.jsonl` | ② 注文のタグ、区間ごとの素材の候補 (合わなさの内訳と、注文による増減つき)、ステップごとの状態・行動マスク・観測 (名前つき)・選んだ行動・できた cue・報酬。ルールベースは選んだ理由、学習した方策は各次元の確率と状態の価値 |
 | `render.jsonl` | ③ cue ごとのフレームの範囲・素材の進む速さ、フレームごとの素材のフレーム番号・切替の進み・効果ごとの driver の値と強さ・合わせた加工の量・点滅ガードが抑えたか・JPEG の大きさ・平均輝度、評価用の映像を作った ffmpeg の結果 |
 
 どの行にも `t` (記録を始めてからの秒) と `event` (出来事の名前) がある。数は小数 4 桁に丸める。大きさは 3 分の曲で `render.jsonl` が 3MB ほど。
@@ -350,10 +392,11 @@ python -m src.judge.judge data/<song_id>/ --audio <曲の音声> --base-url http
 
 ## 6. clip_catalog.json — 素材カタログ 🅱 — `cat-v1`
 
-ループ素材 1 本ごとの説明書きの一覧。次の 2 つに使う。LLM 審査役は映像そのものを見るので、カタログは読まない。
+ループ素材 1 本ごとの説明書きの一覧。次の 3 つに使う。
 
 1. 方策の観測と行動マスク (素材の特徴量・点滅しやすさ)
-2. レンダラの読み込みと、発表資料のクレジット一覧 (パス・ライセンス)
+2. 注文を訳すときのタグの一覧と、注文に合う素材を探す手がかり (`tags`、§3.2)
+3. レンダラの読み込みと、発表資料のクレジット一覧 (パス・ライセンス)
 
 ```json
 {
@@ -368,7 +411,7 @@ python -m src.judge.judge data/<song_id>/ --audio <曲の音声> --base-url http
 | キー | 付け方 |
 |---|---|
 | `category` | 手で付ける: `tunnel` / `kaleidoscope` / `geometric` / `laser` / `circle` / `glitch` / `particles` / `strobe` |
-| `tags` | 手で付けるか、VLM に数フレーム見せて付けさせる |
+| `tags` | 手で付ける (英語の小文字の 1 語)。注文 (§3.2) はこのタグで素材を探すので、**映っている物・色・形を漏れなく付けるほど、注文が効く** |
 | `motion` / `brightness` / `flash` | 自動: オプティカルフローの平均・平均輝度・輝度の急変の頻度 (`rule_eval.py` と同じ計算) |
 | `loop_bars` / `native_bpm` | 素材の長さと配布元の想定 BPM から計算 |
 | `seamless` | 自動: 最初と最後のフレームの差が小さいか |
@@ -435,7 +478,7 @@ JPEG は 1 フレーム 1 ファイルで `data/<song_id>/<run_id>/frames/` に�
 
 - JPEG のファイル名はフレーム番号の 6 桁 (`frames/000000.jpg`)。`t_sec` は `i / fps` を小数 3 桁に丸めた値。フレームは 0 番から隙間なく、曲の長さぶん (`ceil(duration_sec × fps)` 枚) 並ぶ。
 - スキーマは `schemas/frame.schema.json`、例は `examples/frames_example.json`。C の受信側の実装 (M5-03) や測定 (M5-02) で項目が足りなければ、版を上げて B と C で合意する。
-`src/render/render.py` が cue.json・curves.json・素材カタログから JPEG と frames.json を書く (`src/pipeline.py` の `render()` から呼ぶ)。音声ファイルを渡すと、LLM 審査役に見せる評価用の映像 (`preview.mp4`、JPEG に曲の音声を重ねたもの) も書く。ルール評価は frames.json の JPEG をそのまま読む (M5GO に送るのと同じ解像度・画質で採点するため)。
+`src/render/render.py` が cue.json・curves.json・素材カタログから JPEG と frames.json を書く (`src/pipeline.py` の `render()` から呼ぶ)。音声ファイルを渡すと、目視評価に使う評価用の映像 (`preview.mp4`、JPEG に曲の音声を重ねたもの) も書く。ルール評価は frames.json の JPEG をそのまま読む (M5GO に送るのと同じ解像度・画質で採点するため)。
 
 ```bash
 python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/curves.json [--audio 曲.wav] [--quality 70]
@@ -478,15 +521,15 @@ python -m src.render.render data/<song_id>/<run_id>/ --curves data/<song_id>/cur
 ## 8. ファイルの関係図
 
 ```
-音声ファイル
-   │ ①
-   ├──▶ brief.json ───────┬──▶ ② 方策 ──▶ cue.json ──▶ ③ レンダラ ──┬──▶ frames.json ──▶ ⑤ M5GO
-   │                       │                                         │
-   │                       │                                         └──▶ 評価用の映像 (曲の音声つき)
-   │                       │                                                    │
-   └──▶ curves.json ───────┼─────────────────────────────────────▶ ④ ルール評価 ◀─┤
-                           │                                           │         ▼
-clip_catalog.json ─────────┴──▶ ② / ③                                  │    ④' LLM 審査役
-                                                                       ▼         │
-                                                                  score.json ◀───┘ ──▶ log-3 (JSONL)
+注文の文 (なくてもよい)
+   │ LLM (clip_catalog.json のタグから選ぶ)
+   └──▶ theme.json ───────┐
+音声ファイル               │
+   │ ①                    ▼
+   ├──▶ brief.json ───▶ ② 方策 ──▶ cue.json ──▶ ③ レンダラ ──┬──▶ frames.json ──▶ ⑤ M5GO
+   │                      ▲ ▲                      ▲         │         │
+   └──▶ curves.json ──────┘ │                      │         │         ▼
+              └─────────────┼──────────────────────┴─────────┼──▶ ④ ルール評価 ──▶ score.json ──▶ log-3 (JSONL)
+clip_catalog.json ──────────┴──▶ ③                          │
+                                                             └──▶ 評価用の映像 (曲の音声つき) ──▶ 人の目視評価
 ```
