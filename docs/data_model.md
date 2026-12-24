@@ -351,9 +351,9 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 1.0] 
 
 ### 5.1 judge.jsonl — LLM 審査役の比較結果 (1 組 = 1 行) 🅰 — もう使わない
 
-> 審査役と報酬モデルをやめたので (2026-12-23)、新しくは作らない。`data/` に残っている記録を読むための説明として残す。
+> 審査役と報酬モデルをやめて (2026-12-23)、書いていたコードも消した (2026-12-24)。`data/` に残っている記録を読むための説明として残す。
 
-報酬モデル (RWD-02) の学習データにするため、審査役 (`src/judge/judge.py`) が 2 案を比べた結果を、曲ごとに `data/<song_id>/judge.jsonl` に 1 行ずつ残す。log-3 は 1 エピソード (1 案) = 1 行で、2 案の組と勝ち負けを書く場所がないため、別のファイルにした。読むのは A だけなので、`schema_version` はまだ付けていない (RWD-02 で形を決めるときに付ける)。
+報酬モデル (RWD-02) の学習データにするため、審査役 (`src/judge/judge.py`) が 2 案を比べた結果を、曲ごとに `data/<song_id>/judge.jsonl` に 1 行ずつ残していた。log-3 は 1 エピソード (1 案) = 1 行で、2 案の組と勝ち負けを書く場所がないため、別のファイルにした。読むのは A だけだったので、`schema_version` は付けていない。
 
 ```json
 {"ts":"2026-12-20T15:30:12+09:00","judge_version":"1a2b3c4d@Qwen/Qwen3-Omni-30B-A3B-Instruct",
@@ -368,11 +368,7 @@ python -m src.reward.record data/<song_id>/<run_id>/ --phase eval [--alpha 1.0] 
 | `reasons` | 1 回目 (`run_a` を A にした) と 2 回目 (`run_b` を A にした) の理由。2 回目の理由の A・B は入れ替わっている |
 | `order_consistent` | 2 回の判定の `winner` がそろったか。`false` の割合が 30% を超えたら、審査役は判定できていないとみなす (`judge_design.md` §5.2) |
 
-案ごとの勝率は、同じ曲の案のすべての組を比べてから score.json の `llm_judge` に書く。
-
-```bash
-python -m src.judge.judge data/<song_id>/ --audio <曲の音声> --base-url http://localhost:8000/v1 --model <モデル ID> [--runs <run_id> ...]
-```
+案ごとの勝率は、同じ曲の案のすべての組を比べてから score.json の `llm_judge` に書いていた。
 
 ### 5.2 trace/ — 実行の記録 (音声の解析から映像の出力まで) 🅰
 

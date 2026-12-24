@@ -3,8 +3,9 @@
 > **この設計は使っていない。** LLM 審査役 (JDG-01) を実曲で試した結果、曲と映像の合い方を見分けられないと分かったため、
 > 2026-12-23 に LLM の仕事を「利用者の注文を素材のタグに訳す」に変えた (今の設計は [`architecture.md`](architecture.md) §5、
 > 試した結果は [`judge_check.md`](judge_check.md))。
-> [`architecture.md`](architecture.md) の §5 にあった設計を、そのまま移して残す。コードのコメントにある
-> 「docs/architecture.md §5.1〜5.3」は、この文書の同じ番号の節を指す。
+> [`architecture.md`](architecture.md) の §5 にあった設計を、そのまま移して残す。スキーマの説明と
+> テストのコメントに残る「docs/architecture.md §5.1」「§5.2」は、この文書の同じ番号の節を指す。
+> 本文に出てくる `src/judge/` は、2026-12-24 に消した (コードのありかは [`judge_check.md`](judge_check.md))。
 
 ---
 
