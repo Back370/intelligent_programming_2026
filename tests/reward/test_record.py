@@ -44,6 +44,20 @@ def test_rule_only_run_by_default(tmp_path, run_dir):
     assert json.loads(log_file.read_text(encoding="utf-8"))["score"]["reward"]["llm"] is None
 
 
+def test_slow_drop_is_penalized(tmp_path, run_dir):
+    cue = _read(run_dir / "cue.json")
+    for section in cue["cue_sheet"]["sections"]:
+        if section["label"] == "drop":
+            for c in section["cues"]:
+                c["speed"] = 0.5
+    (run_dir / "cue.json").write_text(json.dumps(cue), encoding="utf-8")
+
+    score_path, _ = record_run(run_dir, "eval", alpha=1.0, logs_dir=tmp_path / "logs")
+    score = _read(score_path)
+    assert score["total"] == 0.924  # ルール評価の点は変えない
+    assert (score["reward"]["penalty"], score["reward"]["value"]) == (0.15, 0.774)
+
+
 def test_nothing_is_written_when_log_is_invalid(tmp_path, run_dir):
     score_before = (run_dir / "score.json").read_text(encoding="utf-8")
     cue = _read(run_dir / "cue.json")

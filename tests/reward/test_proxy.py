@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 
@@ -40,10 +41,23 @@ def curves(brief, catalog) -> dict:
 
 def test_reward_is_lite_total(brief, catalog, curves):
     sheet = run_episode(CueSheetEnv(brief, catalog), RandomPolicy(0))
-    reward = ProxyReward(curves, catalog)(sheet, brief)
+    reward = ProxyReward(curves, catalog, slow_drop_weight=0)(sheet, brief)
 
     assert reward == LiteEvaluator(curves, catalog).total(sheet)
     assert 0 <= reward <= 1
+
+
+def test_slow_drop_lowers_reward_and_potential(brief, catalog, curves):
+    sheet = copy.deepcopy(run_episode(CueSheetEnv(brief, catalog), rule_policy))
+    for section in sheet["sections"]:
+        if section["label"] == "drop":
+            for cue in section["cues"]:
+                cue["speed"] = 0.5
+    off = ProxyReward(curves, catalog, slow_drop_weight=0)
+    on = ProxyReward(curves, catalog, slow_drop_weight=0.15)
+
+    assert on(sheet, brief) == pytest.approx(off(sheet, brief) - 0.15)
+    assert on.potential(sheet, brief) == pytest.approx(off.potential(sheet, brief) - 0.15)
 
 
 def test_rule_policy_beats_random_policy(brief, catalog, curves):

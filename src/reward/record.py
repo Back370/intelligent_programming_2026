@@ -17,6 +17,7 @@ from pathlib import Path
 
 from src.reward.combine import DEFAULT_ALPHA, SOURCES, with_reward
 from src.reward.log import LOGS_DIR, PHASES, append_log, log_errors, make_log_record
+from src.reward.slow_drop import SLOW_DROP_WEIGHT, slow_drop_penalty
 
 
 def record_run(
@@ -26,11 +27,17 @@ def record_run(
     source: str = "real",
     episode: int | None = None,
     logs_dir: Path = LOGS_DIR,
+    slow_drop_weight: float = SLOW_DROP_WEIGHT,
 ) -> tuple[Path, Path]:
     """run_dir の score.json に報酬を書き込んでログに足し、(score.json, ログ) のパスを返す。"""
     cue = json.loads((run_dir / "cue.json").read_text(encoding="utf-8"))
     score_path = run_dir / "score.json"
-    score = with_reward(json.loads(score_path.read_text(encoding="utf-8")), alpha, source)
+    score = with_reward(
+        json.loads(score_path.read_text(encoding="utf-8")),
+        alpha,
+        source,
+        penalty=slow_drop_penalty(cue["cue_sheet"], slow_drop_weight),
+    )
 
     record = make_log_record(cue, score, phase, episode=episode)
     errors = log_errors(record)

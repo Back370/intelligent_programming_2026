@@ -9,6 +9,8 @@
   (phase = rollout)。全部を残すと 1 行が大きい (キューシートと採点結果まるごと) ため間引く
 - 報酬の整形: 既定で、書きかけのキューシートの点数をポテンシャルにしてステップごとに報酬を整形する
   (src/policy/env.py)。--no-shaping で、エピソードの終わりの報酬だけにする
+- drop を遅く流すことへの減点: --slow-drop-weight で重みを変える (0 なら減点しない。
+  src/reward/slow_drop.py)
 - 進み具合: n_steps (2048) ステップごとに、直近 100 エピソードの報酬の平均を表示する
   (エピソードの終わりの報酬。整形の分は含めない)
 - 学習の記録: 学習 1 回ごとに logs/train/<YYYYMMDD-HHMMSS-乱数>-<version>/ を作り、次の 3 つを残す
@@ -26,6 +28,7 @@
     python -m src.policy.train_ppo data/ [--catalog catalog/clip_catalog.json] [--steps 200000]
         [--version ppo-v1] [--songs <song_id> ...] [--seed 0] [--save-every 50000]
         [--log-every 100] [--real-check-every 2000] [--real-check-n 20] [--no-shaping]
+        [--slow-drop-weight 0.15]
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ from src.policy.ppo import (
 )
 from src.reward.log import LOGS_DIR, append_log, make_log_record
 from src.reward.proxy import ProxyReward
+from src.reward.slow_drop import SLOW_DROP_WEIGHT
 from src.trace import git_info
 
 TRAIN_LOGS = "train"
@@ -181,7 +185,13 @@ class TrainCallback(BaseCallback):
         n = min(rc.n, len(rc.song_ids))
         songs = [str(s) for s in self._rng.choice(rc.song_ids, size=n, replace=False)]
         result = check_real(
-            self.save(), rc.data_dir, songs, rc.catalog_path, self.episodes, self.logs_dir
+            self.save(),
+            rc.data_dir,
+            songs,
+            rc.catalog_path,
+            self.episodes,
+            self.logs_dir,
+            slow_drop_weight=self.proxy.slow_drop_weight,
         )
         rc.results.append({"episode": self.episodes, **result})
         self.logger.record("real_check/order_agree", result["order_agree"])
@@ -247,6 +257,7 @@ def train(
     real_check_n: int = 20,
     shaping: bool = True,
     profiles_path: Path | None = PROFILES_PATH,
+    slow_drop_weight: float = SLOW_DROP_WEIGHT,
 ) -> Path:
     """方策を学習し、最後に保存した方策のパスを返す。
 
@@ -256,7 +267,14 @@ def train(
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     briefs, curves = load_songs(data_dir, song_ids)
     profiles = load_profiles(profiles_path) if profiles_path else None
-    env = make_env(briefs, curves, catalog, shaping=shaping, profiles=profiles)
+    env = make_env(
+        briefs,
+        curves,
+        catalog,
+        shaping=shaping,
+        profiles=profiles,
+        slow_drop_weight=slow_drop_weight,
+    )
     model = new_model(env, seed=seed)
     run_log = RunLog(
         logs_dir / TRAIN_LOGS / f"{_run_id()}-{version}",
@@ -269,6 +287,7 @@ def train(
             "version": version,
             "seed": seed,
             "shaping": shaping,
+            "slow_drop_weight": slow_drop_weight,
             "clip_profiles": str(profiles_path) if profiles else None,
             "save_every": save_every,
             "log_every": log_every,
@@ -345,6 +364,12 @@ def main(argv: list[str] | None = None) -> None:
         help="素材のフレームごとの特徴の表 (なければカタログの値で見積もる)",
     )
     parser.add_argument("--no-clip-profiles", action="store_true", help="表を使わない")
+    parser.add_argument(
+        "--slow-drop-weight",
+        type=float,
+        default=SLOW_DROP_WEIGHT,
+        help="drop を遅く流すことへの減点の重み (0 なら減点しない)",
+    )
     args = parser.parse_args(argv)
     path = train(
         args.data_dir,
@@ -361,6 +386,7 @@ def main(argv: list[str] | None = None) -> None:
         real_check_n=args.real_check_n,
         shaping=not args.no_shaping,
         profiles_path=None if args.no_clip_profiles else args.clip_profiles,
+        slow_drop_weight=args.slow_drop_weight,
     )
     print(path)
 
