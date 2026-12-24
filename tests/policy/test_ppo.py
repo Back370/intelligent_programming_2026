@@ -3,19 +3,23 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("sb3_contrib")
 
+import gymnasium as gym  # noqa: E402
+
 from src.eval.sample_videos import synth_curves  # noqa: E402
 from src.policy.baselines import rule_policy, run_episode  # noqa: E402
-from src.policy.env import CueSheetEnv  # noqa: E402
+from src.policy.env import OBS_DIM, OBS_DIM_BEFORE_DROP, CueSheetEnv  # noqa: E402
 from src.policy.plan import make_cue_document  # noqa: E402
 from src.policy.ppo import (  # noqa: E402
     PPOPolicy,
     checkpoint_name,
     load_songs,
     make_env,
+    new_model,
     policy_info,
 )
 from src.policy.train_ppo import train  # noqa: E402
@@ -181,3 +185,36 @@ def test_policy_never_picks_masked_action(trained, brief, catalog, curves):
         action = policy(env)
         assert all(mask[a] for mask, a in zip(env.masks(), action, strict=True))
         _, _, terminated, _, _ = env.step(action)
+
+
+def _untrained(path: Path, env: CueSheetEnv, obs_dim: int) -> Path:
+    """観測が obs_dim 次元の、学習していない方策を保存する。"""
+    env.observation_space = gym.spaces.Box(0.0, 1.0, shape=(obs_dim,), dtype=np.float32)
+    new_model(env, seed=0).save(path)
+    return path
+
+
+def test_policy_trained_before_drop_outlook_still_works(tmp_path, brief, catalog, curves):
+    """観測の末尾に足した分を除いて、前に学習した方策に渡す。"""
+    song = {**brief, "song_id": curves["song_id"]}
+    path = _untrained(
+        tmp_path / "old.zip", CueSheetEnv(song, catalog, curves=curves), OBS_DIM_BEFORE_DROP
+    )
+    policy = PPOPolicy(path)
+    env = CueSheetEnv(song, catalog, curves=curves)
+    env.reset(seed=0)
+
+    assert policy.obs_dim == OBS_DIM_BEFORE_DROP < OBS_DIM == len(env.observation())
+    expected, _ = policy.model.predict(
+        env.observation()[:OBS_DIM_BEFORE_DROP],
+        action_masks=env.action_masks(),
+        deterministic=True,
+    )
+    assert policy(env) == expected.tolist()
+    assert run_episode(CueSheetEnv(song, catalog, curves=curves), policy)["sections"]
+
+
+def test_policy_with_unknown_observation_is_rejected(tmp_path, brief, catalog):
+    path = _untrained(tmp_path / "older.zip", CueSheetEnv(brief, catalog), 115)
+    with pytest.raises(ValueError, match="115 次元"):
+        PPOPolicy(path)
