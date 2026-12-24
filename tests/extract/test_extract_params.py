@@ -85,6 +85,28 @@ def test_label_sections_single_section():
     assert ep.label_sections([0.9], ["flat"]) == ["drop"]
 
 
+def test_split_silent_tail_makes_outro_after_drop():
+    """drop のまま無音の 2 小節で終わる曲は、その 2 小節を outro に分ける。"""
+    rms = np.array([0.1, 0.2, 0.7, 0.8, 0.7, 0.6, 0.01, 0.0])
+    spans, labels = ep.split_silent_tail([(0, 2), (2, 8)], ["intro", "drop"], rms)
+    assert spans == [(0, 2), (2, 6), (6, 8)]
+    assert labels == ["intro", "drop", "outro"]
+
+
+def test_split_silent_tail_keeps_outro_and_sound_to_the_end():
+    rms = np.array([0.7, 0.8, 0.3, 0.0])
+    # もともと outro で終わる
+    assert ep.split_silent_tail([(0, 2), (2, 4)], ["drop", "outro"], rms)[1] == ["drop", "outro"]
+    # 最後まで鳴っている
+    loud = np.array([0.7, 0.8, 0.6, 0.5])
+    assert ep.split_silent_tail([(0, 4)], ["drop"], loud) == ([(0, 4)], ["drop"])
+    # 最後の区間が全部無音なら分けない
+    assert ep.split_silent_tail([(0, 2), (2, 4)], ["drop", "break"], np.zeros(4))[1] == [
+        "drop",
+        "break",
+    ]
+
+
 def test_pick_boundaries_prefers_phrase_heads_and_keeps_min_length():
     nov = np.zeros(32)
     nov[8], nov[9], nov[16], nov[18], nov[24] = 1.0, 0.9, 1.0, 1.2, 0.2

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>VJ の比較評価</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #111; color: #eee; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { line-height: 1.6; color: #ccc; }
+  .hidden { display: none; }
+  video { width: 100%; background: #000; image-rendering: pixelated; }
+  .labels { display: flex; justify-content: space-around; font-size: 18px; margin: 6px 0 16px; }
+  .choices { display: flex; gap: 12px; }
+  button { font-size: 18px; padding: 12px 20px; border-radius: 6px; border: 0; cursor: pointer; }
+  button:disabled { opacity: 0.35; cursor: default; }
+  .pick { flex: 1; background: #2d6cdf; color: #fff; }
+  .tie { background: #555; color: #fff; }
+  input[type=text] { font-size: 16px; padding: 8px; width: 100%; box-sizing: border-box; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .progress { color: #aaa; }
+  .note { font-size: 14px; color: #999; }
+</style>
+</head>
+<body>
+<main>
+  <section id="login">
+    <h1>VJ の比較評価</h1>
+    <p>同じ曲に付けた 2 つの映像を、左右に並べて流します (約 40 秒、音つき)。<br>
+       <b>曲に合っているのはどちらか</b> を選んでください。どの方式で作った映像かは伏せてあります。<br>
+       最後まで見ると選べるようになります。途中でやめても、同じ名前で開けば続きからです。</p>
+    <div class="row"><input id="name" type="text" placeholder="名前 (例: 裕人)"></div>
+    <button id="start" class="pick">始める</button>
+  </section>
+
+  <section id="review" class="hidden">
+    <div class="row">
+      <h1>どちらが曲に合っていますか？</h1>
+      <span class="progress" id="progress"></span>
+    </div>
+    <video id="video" controls playsinline></video>
+    <div class="labels"><span>← 左</span><span>右 →</span></div>
+    <div class="choices">
+      <button class="pick" data-choice="left" disabled>左 (1)</button>
+      <button class="tie" data-choice="tie" disabled>同じくらい (2)</button>
+      <button class="pick" data-choice="right" disabled>右 (3)</button>
+    </div>
+    <p><input id="comment" type="text" placeholder="気づいたこと (なくてもよい)"></p>
+    <p class="note">選べないとき: もう一度再生してください。音が出ないときは動画の音量を確かめてください。</p>
+  </section>
+
+  <section id="finished" class="hidden">
+    <h1>全部終わりました。ありがとうございました。</h1>
+    <p id="finished-note"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const video = $("video");
+const buttons = [...document.querySelectorAll("button[data-choice]")];
+let rater = localStorage.getItem("vj-rater") || "";
+let current = null;
+let watched = 0;
+let lastTime = 0;
+$("name").value = rater;
+
+function show(id) {
+  for (const s of ["login", "review", "finished"]) $(s).classList.toggle("hidden", s !== id);
+}
+
+function load(pair) {
+  current = pair;
+  if (!pair) { show("finished"); return; }
+  show("review");
+  $("progress").textContent = `${pair.n_done + 1} / ${pair.n_total}`;
+  $("comment").value = "";
+  buttons.forEach((b) => (b.disabled = true));
+  watched = 0; lastTime = 0;
+  video.src = pair.video;
+  video.play().catch(() => {});
+}
+
+video.addEventListener("timeupdate", () => {
+  const dt = video.currentTime - lastTime;
+  if (dt > 0 && dt < 1) watched += dt;  // 早送りした分は数えない
+  lastTime = video.currentTime;
+});
+video.addEventListener("seeking", () => { lastTime = video.currentTime; });
+video.addEventListener("ended", () => buttons.forEach((b) => (b.disabled = false)));
+
+async function next() {
+  const r = await fetch(`/api/next?rater=${encodeURIComponent(rater)}`);
+  load((await r.json()).pair);
+}
+
+async function answer(choice) {
+  if (!current || buttons[0].disabled) return;
+  buttons.forEach((b) => (b.disabled = true));
+  const r = await fetch("/api/answer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rater, pair_id: current.pair_id, choice,
+                           comment: $("comment").value, watched_sec: watched }),
+  });
+  const data = await r.json();
+  if (data.error) { $("progress").textContent = `送れませんでした: ${data.error}`; buttons.forEach((b) => (b.disabled = false)); return; }
+  load(data.pair);
+}
+
+$("start").addEventListener("click", () => {
+  rater = $("name").value.trim();
+  if (!rater) { $("name").focus(); return; }
+  localStorage.setItem("vj-rater", rater);
+  next();
+});
+buttons.forEach((b) => b.addEventListener("click", () => answer(b.dataset.choice)));
+document.addEventListener("keydown", (e) => {
+  if (document.activeElement === $("comment") || document.activeElement === $("name")) return;
+  const choice = { "1": "left", "2": "tie", "3": "right" }[e.key];
+  if (choice) answer(choice);
+});
+</script>
+</body>
+</html>
