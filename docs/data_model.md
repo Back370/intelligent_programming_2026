@@ -261,7 +261,8 @@ python -m src.policy.validate_cue data/<song_id>/<run_id>/cue.json --brief data/
 | `timeline[]` | 小節ごと (小節の順)。`music_energy`・`visual_intensity`・`hit_precision` (映像の変化の山のうち拍か裏拍に乗っている割合)・`hit_recall` (キックのうち映像の変化の山がある割合)・`cuts` (切替の回数)・`cut_allow` (許容)・`flash_per_sec` |
 | `llm_judge.score` | 同じ曲の他の案に対する勝率 (0〜1)。`criteria` に書けるのは `mood_fit` / `story` / `freshness` だけ |
 | `reward.rule` / `reward.llm` | 合成に使った `total` と `llm_judge.score`。α = 1 (ルールのみ) のときと、門番を通らず審査役に見せなかったときは `llm` を `null` にする |
-| `reward.value` | α × `rule` + (1 − α) × `llm` (小数 3 桁)。`hard_ok` が `false` なら 0 |
+| `reward.penalty` | drop を遅く (0.5 倍以下で) 流した分の減点 (小数 3 桁)。減点がなければ書かない (`architecture.md` §6.2) |
+| `reward.value` | α × `rule` + (1 − α) × `llm` − `penalty` (小数 3 桁、0 より下げない)。`hard_ok` が `false` なら 0 |
 | `reward.source` | `real` (本物の評価) / `proxy` (軽量版ルール評価 + 報酬モデル) |
 
 指標の重みと計算方法は [`architecture.md`](architecture.md) §6。
