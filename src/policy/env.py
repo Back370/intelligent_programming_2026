@@ -27,6 +27,10 @@
   区間の値で代わりにする
 - 直前の選択と、候補 6 本の素材の特徴
 
+注文 (theme.json、src/theme/) を渡すと、候補 6 本を注文のタグが付いた素材に寄せる
+(pick_candidates)。観測と行動の形は変わらないので、学習済みの方策をそのまま使える。
+渡さなければ候補は今までと同じ。学習では渡さない。
+
 報酬は、ステップごとと、エピソードの終わりに呼ぶ関数を外から渡す (渡さなければ 0)。
 学習では src/reward/proxy.py の ProxyReward (軽量版ルール評価) をエピソードの終わりに渡す。
 ポテンシャル関数 (書きかけのキューシートの点数) を渡すと、ステップごとに
@@ -132,6 +136,12 @@ CHANGE_WEIGHT = 0.5
 """候補選びで、区間の density (手数) と素材の change (変化の大きさの順位) の差に掛ける重み。"""
 BRIGHTNESS_WEIGHT = 0.25
 """候補選びで、区間の brightness (音の明るさ) と素材の明るさの順位の差に掛ける重み。"""
+THEME_BONUS = 0.4
+"""注文の use のタグが付いた素材の合わなさから引く値。大きいほど、曲の盛り上がりとの合い方より
+注文を優先する (比べた結果は docs/order_check.md)。"""
+THEME_PENALTY = 10.0
+"""注文の avoid のタグが付いた素材の合わなさに足す値。合わなさの最大 (1.75) より大きいので、
+ほかの素材が足りないときにしか候補に入らない。"""
 
 
 def brightness_ranks(clips: Sequence[dict]) -> dict[str, float]:
@@ -159,22 +169,41 @@ def clip_mismatch(section: dict, clip: dict, brightness_rank: float) -> float:
     return d + BRIGHTNESS_WEIGHT * abs(brightness_rank - section["brightness"])
 
 
-def pick_candidates(section: dict, clips: Sequence[dict], k: int = N_CANDIDATES) -> list[dict]:
+def theme_shift(clip: dict, theme: dict | None) -> float:
+    """注文 (theme.json) による、素材の合わなさの増減。use のタグがあれば減らし、avoid のタグが
+    あれば増やす。両方あれば avoid を優先する。注文がなければ 0。"""
+    if theme is None:
+        return 0.0
+    tags = set(clip["tags"])
+    if tags & set(theme["avoid"]):
+        return THEME_PENALTY
+    return -THEME_BONUS if tags & set(theme["use"]) else 0.0
+
+
+def pick_candidates(
+    section: dict, clips: Sequence[dict], k: int = N_CANDIDATES, theme: dict | None = None
+) -> list[dict]:
     """区間の候補の素材を k 本選ぶ。
 
-    区間に合う順 (clip_mismatch が小さい順) に選び、同じカテゴリは MAX_PER_CATEGORY 本まで。
-    足りなければカテゴリの制限をなくして合う順に足す。同じ区間と素材カタログなら毎回同じ結果になる
-    (比較実験で方策どうしの候補をそろえるため)。
+    区間に合う順 (clip_mismatch に注文の増減 theme_shift を足したものが小さい順) に選び、
+    同じカテゴリは MAX_PER_CATEGORY 本まで。足りなければカテゴリの制限をなくして合う順に足す。
+    注文の use のタグが付いた素材には、カテゴリの制限をかけない (「万華鏡みたいに」のように
+    1 つのカテゴリに集まる注文が、2 本で頭打ちになるため)。
+    同じ区間・素材カタログ・注文なら毎回同じ結果になる (比較実験で方策どうしの候補をそろえるため)。
     """
     ranks = brightness_ranks(clips)
-    ranked = sorted(clips, key=lambda c: (clip_mismatch(section, c, ranks[c["id"]]), c["id"]))
+    shifts = {c["id"]: theme_shift(c, theme) for c in clips}
+    ranked = sorted(
+        clips,
+        key=lambda c: (clip_mismatch(section, c, ranks[c["id"]]) + shifts[c["id"]], c["id"]),
+    )
     picked: list[dict] = []
     per_category: dict[str, int] = {}
     for clip in ranked:
-        if len(picked) == k:
-            break
+        if len(picked) == k or shifts[clip["id"]] > 0:
+            break  # 断られた素材 (並びの最後) は、下でカテゴリの制限を外しても足りないときだけ使う
         n = per_category.get(clip["category"], 0)
-        if n < MAX_PER_CATEGORY:
+        if n < MAX_PER_CATEGORY or shifts[clip["id"]] < 0:
             picked.append(clip)
             per_category[clip["category"]] = n + 1
     for clip in ranked:
@@ -190,17 +219,18 @@ def make_intent(section: dict) -> str:
     return f"{section['label']}：{INTENT_PHRASES[section['label']]}"
 
 
-def make_concept(sections: Sequence[dict]) -> str:
+def make_concept(sections: Sequence[dict], theme: dict | None = None) -> str:
     """曲全体の方針の定型文。区間の狙いを順に矢印でつなぐ。
 
-    続けて同じ種類の区間は 1 つにまとめる。
+    続けて同じ種類の区間は 1 つにまとめる。注文があれば、頭に注文の文を書く。
     """
     intents: list[str] = []
     for sec in sections:
         intent = make_intent(sec)
         if not intents or intents[-1] != intent:
             intents.append(intent)
-    return " → ".join(intents)
+    flow = " → ".join(intents)
+    return flow if theme is None else f"注文「{theme['order']}」。{flow}"
 
 
 def _one_hot(value: str | None, choices: Sequence[str]) -> list[float]:
@@ -322,6 +352,7 @@ class CueSheetEnv(gym.Env):
         episode_reward_fn: エピソードの終わりに足す報酬。省略すると 0。
         potential_fn: 報酬の整形に使うポテンシャル。省略すると整形しない。
         gamma: 整形の γ。学習の割引率と同じにする (違うと最適な方策が変わりうる)。
+        theme: 注文 (theme.json、theme-1) の中身。渡すと候補を注文のタグに寄せる。
     """
 
     metadata = {"render_modes": []}
@@ -336,6 +367,7 @@ class CueSheetEnv(gym.Env):
         episode_reward_fn: EpisodeRewardFn | None = None,
         potential_fn: PotentialFn | None = None,
         gamma: float = 0.99,
+        theme: dict | None = None,
     ) -> None:
         self.briefs = [briefs] if isinstance(briefs, dict) else list(briefs)
         if not self.briefs:
@@ -349,6 +381,7 @@ class CueSheetEnv(gym.Env):
         self.episode_reward_fn = episode_reward_fn
         self.potential_fn = potential_fn
         self.gamma = gamma
+        self.theme = theme
         self._potential = 0.0
 
         self.observation_space = gym.spaces.Box(0.0, 1.0, shape=(OBS_DIM,), dtype=np.float32)
@@ -503,7 +536,7 @@ class CueSheetEnv(gym.Env):
         brief = self.brief
         return {
             "version": "1.0",
-            "concept": make_concept(brief["sections"]),
+            "concept": make_concept(brief["sections"], self.theme),
             "global": {
                 "fps": 30,
                 "bpm": brief["bpm"],
@@ -525,7 +558,7 @@ class CueSheetEnv(gym.Env):
     def _enter_section(self) -> None:
         """新しい区間に入ったときに、候補の素材を決めて出力に区間を足す。"""
         sec = self.section
-        candidates = pick_candidates(sec, self.clips)
+        candidates = pick_candidates(sec, self.clips, theme=self.theme)
         forced = self._forced_clip()
         if forced is not None and all(c["id"] != forced for c in candidates):
             # 前の素材を続けるしかない場面では、候補に前の素材を入れる
@@ -553,13 +586,17 @@ class CueSheetEnv(gym.Env):
                 "id": c["id"],
                 "category": c["category"],
                 "mismatch": clip_mismatch(sec, c, ranks[c["id"]]),
+                "theme_shift": theme_shift(c, self.theme),
                 "motion_vs_energy": abs(c["motion"] - sec["energy"]),
                 "change_vs_density": abs(c["change"] - sec["density"]) if "change" in c else None,
                 "brightness_rank_vs_brightness": abs(ranks[c["id"]] - sec["brightness"]),
                 "flash": c.get("flash", 0.0),
             }
 
-        ranked = sorted(self.clips, key=lambda c: (clip_mismatch(sec, c, ranks[c["id"]]), c["id"]))
+        def order(c: dict) -> tuple[float, str]:
+            return clip_mismatch(sec, c, ranks[c["id"]]) + theme_shift(c, self.theme), c["id"]
+
+        ranked = sorted(self.clips, key=order)
         # ステップの行 (baselines.py の run_episode) のあとに書くため、いったん note に置く
         trace.note(
             section_candidates=dict(
@@ -570,8 +607,9 @@ class CueSheetEnv(gym.Env):
                 candidates=[detail(c) for c in self.candidates],
                 top_in_catalog=[detail(c) for c in ranked[:12]],
                 note=f"合わなさ = |motion − energy| + {CHANGE_WEIGHT} × |change − density| + "
-                f"{BRIGHTNESS_WEIGHT} × |明るさの順位 − brightness|。同じカテゴリは "
-                f"{MAX_PER_CATEGORY} 本まで",
+                f"{BRIGHTNESS_WEIGHT} × |明るさの順位 − brightness|。これに theme_shift (注文の"
+                f"タグによる増減) を足した順に選ぶ。同じカテゴリは {MAX_PER_CATEGORY} 本まで"
+                " (注文のタグが付いた素材を除く)",
             )
         )
 

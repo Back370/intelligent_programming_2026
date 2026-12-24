@@ -7,10 +7,14 @@ planner=rl は学習した方策 (models/<version>/<checkpoint>.zip、src/policy
 方策の観測に curves.json も使うので、planner=rl では brief.json と同じフォルダの curves.json
 (または --curves) が要る。
 
+注文があるとき (src/theme/order.py が書いた theme.json) は --theme で渡す。候補の素材を注文の
+タグに寄せるだけで、方策は同じものを使う。
+
 使い方:
     python -m src.policy.plan data/<song_id>/brief.json data/<song_id>/<run_id>/ \\
         [--catalog catalog/clip_catalog.json] [--planner rule] [--seed 0] [--model <path>] \\
-        [--curves data/<song_id>/curves.json] [--trace data/<song_id>/<run_id>/trace/]
+        [--curves data/<song_id>/curves.json] [--theme data/<song_id>/<run_id>/theme.json] \\
+        [--trace data/<song_id>/<run_id>/trace/]
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from src import trace
 from src.policy.baselines import Policy, RandomPolicy, rule_policy, run_episode
 from src.policy.env import CueSheetEnv
 from src.policy.validate_cue import validate_cue_document
+from src.theme.order import load_theme
 
 DEFAULT_CATALOG_VERSION = "cat-v1"
 POLICY_INFO = {
@@ -61,11 +66,12 @@ def make_cue_document(
     seed: int | None = None,
     model_path: Path | None = None,
     curves: dict | None = None,
+    theme: dict | None = None,
 ) -> dict:
     """cue.json (cue-envelope-2) の中身を作り、構成の検査を通ったものを返す。
 
     curves (curves.json の中身) は方策の観測に使う。planner=rl では必ず渡す
-    (学習したときと同じ観測にするため)。
+    (学習したときと同じ観測にするため)。theme (theme.json の中身) は注文があるときだけ渡す。
     """
     if planner == "rl" and curves is None:
         raise ValueError("planner=rl には curves.json が要る (学習したときと同じ観測にするため)")
@@ -82,8 +88,10 @@ def make_cue_document(
         has_curves=curves is not None,
         n_sections=len(brief["sections"]),
         n_bars=brief["n_bars"],
+        theme=theme,
     )
-    sheet = run_episode(CueSheetEnv(brief, catalog, curves=curves), policy, seed=seed)
+    env = CueSheetEnv(brief, catalog, curves=curves, theme=theme)
+    sheet = run_episode(env, policy, seed=seed)
     if trace.active():
         cues = [c for sec in sheet["sections"] for c in sec["cues"]]
         trace.record(
@@ -117,15 +125,18 @@ def write_cue(
     seed: int | None = None,
     model_path: Path | None = None,
     curves_path: Path | None = None,
+    theme_path: Path | None = None,
 ) -> Path:
     """run_dir/cue.json を書き、そのパスを返す。run_id は run_dir の名前。
 
     curves_path を省略すると、brief.json と同じフォルダの curves.json を (あれば) 使う。
+    theme_path を省略すると、注文なしで選ぶ。
     """
     brief = json.loads(brief_path.read_text(encoding="utf-8"))
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     curves_path = curves_path or brief_path.parent / "curves.json"
     curves = json.loads(curves_path.read_text(encoding="utf-8")) if curves_path.is_file() else None
+    theme = load_theme(theme_path, catalog) if theme_path is not None else None
     doc = make_cue_document(
         brief,
         catalog,
@@ -134,6 +145,7 @@ def write_cue(
         seed=seed,
         model_path=model_path,
         curves=curves,
+        theme=theme,
     )
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -156,6 +168,9 @@ def main(argv: list[str] | None = None) -> None:
         "--curves", type=Path, default=None, help="curves.json (省略すると brief.json の隣)"
     )
     parser.add_argument(
+        "--theme", type=Path, default=None, help="注文を訳した theme.json (省略すると注文なし)"
+    )
+    parser.add_argument(
         "--trace", type=Path, default=None, help="実行の記録 (src/trace.py) を残すフォルダ"
     )
     args = parser.parse_args(argv)
@@ -168,6 +183,7 @@ def main(argv: list[str] | None = None) -> None:
             seed=args.seed,
             model_path=args.model,
             curves_path=args.curves,
+            theme_path=args.theme,
         )
     print(path)
 

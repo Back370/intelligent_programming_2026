@@ -21,7 +21,7 @@ def _read(path):
 
 
 def test_reward_is_written_to_score_and_log(tmp_path, run_dir):
-    score_path, log_file = record_run(run_dir, "eval", logs_dir=tmp_path / "logs")
+    score_path, log_file = record_run(run_dir, "eval", alpha=0.7, logs_dir=tmp_path / "logs")
 
     score = _read(score_path)
     assert score["reward"] == {
@@ -37,8 +37,8 @@ def test_reward_is_written_to_score_and_log(tmp_path, run_dir):
     assert record["score"] == score
 
 
-def test_rule_only_run(tmp_path, run_dir):
-    score_path, log_file = record_run(run_dir, "eval", alpha=1.0, logs_dir=tmp_path / "logs")
+def test_rule_only_run_by_default(tmp_path, run_dir):
+    score_path, log_file = record_run(run_dir, "eval", logs_dir=tmp_path / "logs")
 
     assert _read(score_path)["reward"]["value"] == 0.924
     assert json.loads(log_file.read_text(encoding="utf-8"))["score"]["reward"]["llm"] is None

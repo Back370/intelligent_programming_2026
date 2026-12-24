@@ -45,3 +45,29 @@ def test_plan_writes_cue_json(tmp_path):
 
     doc = json.loads(cue_path.read_text(encoding="utf-8"))
     assert (doc["schema_version"], doc["planner"]) == ("cue-envelope-2", "rule")
+
+
+@pytest.mark.parametrize("order", [None, "海っぽく"])
+def test_run_translates_order_first_and_passes_it_to_plan(tmp_path, monkeypatch, order):
+    """注文があるときだけ、いちばん先に訳して ② に渡す。なければ LLM を呼ぶ段を通らない。"""
+    calls = []
+
+    def stage(name, result):
+        def fake(*args, **_):
+            calls.append((name, args))
+            return result
+
+        return fake
+
+    monkeypatch.setattr(pipeline, "translate_order", stage("order", "theme.json"))
+    monkeypatch.setattr(pipeline, "extract", stage("extract", ("brief.json", "curves.json")))
+    monkeypatch.setattr(pipeline, "plan", stage("plan", "cue.json"))
+    monkeypatch.setattr(pipeline, "render", stage("render", "frames.json"))
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"x")
+
+    pipeline.run(audio, data_dir=tmp_path / "data", play_audio=False, order=order)
+
+    names = [name for name, _ in calls]
+    assert names == (["order"] if order else []) + ["extract", "plan", "render"]
+    assert dict(calls)["plan"][-1] == ("theme.json" if order else None)

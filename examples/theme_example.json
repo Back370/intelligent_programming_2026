@@ -1,0 +1,13 @@
+{
+  "schema_version": "theme-1",
+  "order": "海の中にいるような感じにして。人は出さないで",
+  "use": ["waves", "coral", "bubbles"],
+  "avoid": ["figure", "face"],
+  "catalog_version": "cat-v1",
+  "translator": {
+    "model": "qwen2.5:7b-instruct",
+    "prompt": "order-v1",
+    "image": "海、水中、波、珊瑚、泡。人はなし",
+    "dropped": ["sea", "fish"]
+  }
+}

@@ -43,6 +43,9 @@ FLOAT_DIGITS = 4
 GUIDE: dict[str, str] = {
     "run.json": "実行全体のまとめ。meta (入力と設定)、git、stages (段ごとの開始・時間・状態)、"
     "status (running / done / failed)、失敗したときは error と traceback",
+    "order.jsonl": "注文を素材のタグに訳す (src/theme/order.py)。注文 (--order) があるときだけ。"
+    "answer (LLM の答えそのまま。picked が合うタグ、refusal が断り) → "
+    "written (theme.json の中身。選んだタグと、一覧になくて捨てた語)",
     "extract.jsonl": "① 音声の解析 (src/extract/extract_params.py)。"
     "load (読み込んだ音声) → tempo (librosa の推定と 90〜180 への折り返し) → "
     "grid (BPM と最初の拍の探索結果) → downbeat (小節の頭の決め方。スネアと音量の段差の点数) → "

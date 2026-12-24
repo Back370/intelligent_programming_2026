@@ -36,7 +36,7 @@ def test_rl_needs_model(brief, catalog):
 def test_write_cue_reads_curves_next_to_brief(tmp_path, brief, catalog, monkeypatch):
     seen = {}
 
-    def fake(brief, catalog, planner, run_id, seed=None, model_path=None, curves=None):
+    def fake(brief, catalog, planner, run_id, curves=None, **_):
         seen["curves"] = curves
         raise RuntimeError("ここで止める")
 
@@ -64,6 +64,36 @@ def test_write_cue_uses_run_dir_name_as_run_id(tmp_path, brief, catalog):
     doc = json.loads(path.read_text(encoding="utf-8"))
     assert doc["run_id"] == RUN_ID
     assert "静かな立ち上がり" in path.read_text(encoding="utf-8")  # 日本語をそのまま書く
+
+
+def test_write_cue_with_theme_follows_order(tmp_path, brief, catalog):
+    """注文があれば候補がそのタグに寄り、注文の文が全体の方針に残る。"""
+    paths = {"brief": brief, "clip_catalog": catalog}
+    paths["theme"] = {
+        "schema_version": "theme-1",
+        "order": "ざらざらに",
+        "use": ["glitch"],
+        "avoid": ["laser"],
+        "catalog_version": "cat-v1",
+        "translator": None,
+    }
+    for name, doc in paths.items():
+        paths[name] = tmp_path / f"{name}.json"
+        paths[name].write_text(json.dumps(doc), encoding="utf-8")
+
+    path = write_cue(
+        paths["brief"],
+        paths["clip_catalog"],
+        tmp_path / RUN_ID,
+        "rule",
+        theme_path=paths["theme"],
+    )
+
+    sheet = json.loads(path.read_text(encoding="utf-8"))["cue_sheet"]
+    assert sheet["concept"].startswith("注文「ざらざらに」。")
+    drop = next(s for s in sheet["sections"] if s["label"] == "drop")
+    assert drop["candidates"][0] == "glitch_burst_01"
+    assert not any(c.startswith("laser") for s in sheet["sections"] for c in s["candidates"])
 
 
 def test_cli_writes_cue(tmp_path, brief, catalog, capsys):

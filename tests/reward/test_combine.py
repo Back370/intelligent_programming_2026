@@ -41,7 +41,7 @@ def test_value_is_between_rule_and_llm(alpha):
 
 
 def test_make_reward_from_score(score):
-    assert make_reward(score) == {
+    assert make_reward(score, alpha=0.7) == {
         "rule": 0.924,
         "llm": 0.68,
         "alpha": 0.7,
@@ -50,9 +50,9 @@ def test_make_reward_from_score(score):
     }
 
 
-def test_make_reward_rule_only_ignores_judge(score):
-    reward = make_reward(score, alpha=1.0)
-    assert (reward["llm"], reward["value"]) == (None, 0.924)
+def test_make_reward_uses_only_rule_by_default(score):
+    reward = make_reward(score)
+    assert (reward["alpha"], reward["llm"], reward["value"]) == (1.0, None, 0.924)
 
 
 def test_make_reward_without_judge_when_gate_failed(score):
@@ -71,5 +71,5 @@ def test_with_reward_does_not_change_input(score):
     before = json.dumps(score, sort_keys=True)
     after = with_reward(score)
     assert json.dumps(score, sort_keys=True) == before
-    assert after["reward"]["value"] == 0.851
+    assert after["reward"]["value"] == 0.924
     assert {k: v for k, v in after.items() if k != "reward"} == score
